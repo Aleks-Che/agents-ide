@@ -128,14 +128,24 @@ def refresh_model_catalog(
 
 def _recover_missing_executable(session: Session, model: HarnessProfileModel) -> None:
     """Follow installation upgrades without replacing an existing custom binary."""
+    from agents_ide.services.harness_discovery import (
+        discover_executables,
+        executable_problem,
+        resolve_installation,
+    )
+
     if model.archived_at is not None or (
-        model.executable_path and Path(model.executable_path).is_file()
+        model.executable_path and executable_problem(model.executable_path) is None
     ):
         return
-    from agents_ide.services.harness_discovery import discover_executables
 
     expected_version = model.version
-    executable = discover_executables().get(model.harness_kind)
+    installed = (
+        resolve_installation(model.harness_kind, Path(model.executable_path))
+        if model.executable_path
+        else None
+    )
+    executable = str(installed) if installed else discover_executables().get(model.harness_kind)
     if not executable or executable == model.executable_path:
         return
     begin_write(session)

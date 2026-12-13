@@ -52,6 +52,7 @@ class GitTransport:
     deadline: float | None = None
     executable: str | None = None
     on_finished: Callable[[], None] | None = None
+    command_timeout_seconds: float | None = None
 
     def run(
         self,
@@ -67,6 +68,8 @@ class GitTransport:
         executable = self.executable or shutil.which("git")
         if not executable:
             raise GitError("git_unavailable", "Git is unavailable")
+        if timeout is None:
+            timeout = self.command_timeout_seconds
         deadline = min(
             self.deadline or float("inf"),
             time.monotonic() + timeout if timeout is not None else float("inf"),
@@ -154,7 +157,11 @@ class GitTransport:
             if self.on_finished:
                 self.on_finished()
         if interrupted:
-            raise GitError("git_timeout", "Git operation was interrupted or timed out")
+            raise GitError(
+                "git_timeout",
+                "Git operation was interrupted or timed out",
+                details={"command": args[0], "timeout_seconds": timeout},
+            )
         if truncated:
             raise GitError("git_output_limit", "Git output exceeded its limit")
         return subprocess.CompletedProcess(

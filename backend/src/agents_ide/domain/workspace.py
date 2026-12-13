@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from agents_ide.errors import AppError
+from agents_ide.logging import redact
 from agents_ide.security.filesystem import directory_identity
 
 
@@ -89,13 +90,35 @@ def _git(path: Path, args: list[str], *, optional: bool = False) -> str | None:
             errors="strict",
             env=environment,
             creationflags=creation_flags,
+            timeout=30,
         )
-    except (OSError, UnicodeError, subprocess.TimeoutExpired):
-        raise AppError("git_unavailable", "Не удалось проверить Git-каталог", 409) from None
+    except (OSError, UnicodeError, subprocess.TimeoutExpired) as error:
+        raise AppError(
+            "git_unavailable",
+            "Не удалось проверить Git-каталог",
+            409,
+            {
+                "command": args,
+                "path": str(path),
+                "error_type": type(error).__name__,
+                "errno": getattr(error, "errno", None),
+                "winerror": getattr(error, "winerror", None),
+            },
+        ) from None
     if result.returncode:
         if optional or "not a git repository" in result.stderr:
             return None
-        raise AppError("git_unavailable", "Git-каталог недоступен для проверки", 409)
+        raise AppError(
+            "git_unavailable",
+            "Git-каталог недоступен для проверки",
+            409,
+            {
+                "command": args,
+                "path": str(path),
+                "exit_code": result.returncode,
+                "stderr": str(redact(result.stderr))[:8192],
+            },
+        )
     return result.stdout.strip() or None
 
 

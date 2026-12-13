@@ -148,6 +148,21 @@ test('group diagnostics, safe event text, resume and durable executor after reop
   await expect(summary).toContainText(
     'Изменения состава, порядка и параметров применяются перед следующим обращением к модели',
   )
+  await dialog.getByRole('button', { name: 'Решить', exact: true }).click()
+  const resolution = dialog.getByRole('form', { name: 'Решение ожидания' })
+  await resolution
+    .getByLabel('Действие после сверки')
+    .selectOption({ label: 'Начать группу заново' })
+  await expect(resolution.getByRole('textbox')).toHaveCount(0)
+  await expect(resolution).toContainText('в текущем этапе')
+  await resolution.getByRole('button', { name: 'Сохранить решение' }).click()
+  await expect(
+    dialog.getByRole('heading', { name: 'Готов к продолжению' }),
+  ).toBeVisible()
+  expect((await api(page, 'GET', `/runs/${run.id}`)).state).toBe(
+    'waiting_input',
+  )
+  await expect(node).toContainText('раунд после исчерпания 0')
   await dialog.getByRole('button', { name: 'Продолжить', exact: true }).click()
   await expect(
     dialog.getByRole('heading', { name: /Run · .* · queued/ }),

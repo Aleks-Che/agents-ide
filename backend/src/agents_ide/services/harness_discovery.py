@@ -11,6 +11,25 @@ def native_executable(path: Path) -> bool:
     )
 
 
+def executable_problem(executable: str | None) -> str | None:
+    """The same native-path boundary required by the worker, without launching it."""
+    if not executable:
+        return "Путь к исполняемому файлу не задан."
+    path = Path(executable)
+    if not path.is_absolute():
+        return "Нужен абсолютный путь к исполняемому файлу агента."
+    if path.suffix.lower() in {".cmd", ".bat", ".ps1"}:
+        return "Указан скрипт запуска; нужен нативный исполняемый файл агента."
+    try:
+        if not path.is_file():
+            return "Исполняемый файл отсутствует. Возможно, агент обновился и путь изменился."
+        if not native_executable(path):
+            return "Файл не является доступным нативным исполняемым файлом агента."
+    except OSError:
+        return "Не удалось проверить доступ к исполняемому файлу агента."
+    return None
+
+
 def resolve_installation(kind: str, path: Path) -> Path | None:
     if native_executable(path):
         return path.resolve()

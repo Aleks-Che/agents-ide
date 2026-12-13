@@ -44,6 +44,22 @@ test('GitCommit inherits global defaults and persists independent custom generat
     .click()
   await page.getByRole('button', { name: '+ GitCommit', exact: true }).click()
   await page
+    .getByLabel('Задать: Тайм-аут генерации сообщения (секунды)')
+    .check()
+  await expect(
+    page.getByLabel('Тайм-аут генерации сообщения (секунды)', { exact: true }),
+  ).toHaveValue('180')
+  await page
+    .getByLabel('Тайм-аут генерации сообщения (секунды)', { exact: true })
+    .fill('45')
+  await page.getByLabel('Задать: Тайм-аут команды Git (секунды)').check()
+  await page
+    .getByLabel('Тайм-аут команды Git (секунды)', { exact: true })
+    .fill('60')
+  await page.getByLabel('Задать: Повторы', { exact: true }).check()
+  await expect(page.getByLabel('Повторы', { exact: true })).toHaveValue('2')
+  await page.getByLabel('Повторы', { exact: true }).fill('3')
+  await page
     .getByLabel('Сгенерировать сообщение коммита', { exact: true })
     .check()
   await expect(page.getByLabel('Модель для сообщения коммита')).toHaveValue(
@@ -96,6 +112,9 @@ test('GitCommit inherits global defaults and persists independent custom generat
     (node: { type: string }) => node.type === 'GitCommit',
   )
   const config = commitNode.config
+  expect(commitNode.max_retries).toBe(3)
+  expect(config.message_timeout_seconds).toBe(45)
+  expect(config.git_timeout_seconds).toBe(60)
   expect(config.generate_message).toBe(true)
   expect(config.message_generation).toMatchObject({
     connection_id: nodeConnection.id,
@@ -116,6 +135,13 @@ test('GitCommit inherits global defaults and persists independent custom generat
     .getByRole('menuitem', { name: 'Редактировать', exact: true })
     .click()
   await page.getByRole('button', { name: commitNode.id, exact: true }).click()
+  await expect(
+    page.getByLabel('Тайм-аут генерации сообщения (секунды)', { exact: true }),
+  ).toHaveValue('45')
+  await expect(
+    page.getByLabel('Тайм-аут команды Git (секунды)', { exact: true }),
+  ).toHaveValue('60')
+  await expect(page.getByLabel('Повторы', { exact: true })).toHaveValue('3')
   await expect(page.getByLabel('Промпт сообщения коммита')).toHaveValue(
     'Custom prompt for this node',
   )

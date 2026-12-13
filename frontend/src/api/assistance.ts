@@ -9,8 +9,19 @@ export type AssistanceTurn = ApiSchemas['AssistanceTurn']
 export type AssistanceTool = ApiSchemas['AssistanceTool']
 export type AssistanceToolResult = ApiSchemas['AssistanceToolResult']
 export type CommitConnectionReview = ApiSchemas['CommitConnectionReview']
+export type ConfigurationRepairReview = ApiSchemas['ConfigurationRepairReview']
 
 export const assistanceApi = {
+  reviewConfiguration: (
+    runId: string,
+    config: Record<string, unknown> | undefined,
+    csrf: string,
+  ) =>
+    request<ConfigurationRepairReview>(
+      `/assistance/runs/${runId}/configuration-review`,
+      { method: 'POST', body: JSON.stringify({ config }) },
+      csrf,
+    ),
   reviewCommitConnection: (runId: string) =>
     request<CommitConnectionReview>(
       `/assistance/runs/${runId}/commit-connection`,

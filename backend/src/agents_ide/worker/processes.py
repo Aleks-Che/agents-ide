@@ -582,12 +582,18 @@ def stored_processes_stopped(session: Session, run: Run) -> bool:
         return False
     target = json.loads(run.resume_target_json or "{}")
     previous = target.get("previous_owner")
-    if previous and (
-        not previous.get("pid")
-        or not previous.get("create_time")
-        or process_state(previous["pid"], previous["create_time"]) != "dead"
-    ):
-        return False
+    if previous and not previous.get("dispatch_finished"):
+        # Older abandon_job cleared the queue owner before recovery saved it.
+        # The attempt's retained identity can still prove that worker exited.
+        if not previous.get("pid") or not previous.get("create_time"):
+            previous = call_owner
+        if (
+            not previous
+            or not previous.get("pid")
+            or not previous.get("create_time")
+            or process_state(previous["pid"], previous["create_time"]) != "dead"
+        ):
+            return False
     for row in session.scalars(
         select(ProcessSupervision).where(ProcessSupervision.run_id == run.id)
     ):

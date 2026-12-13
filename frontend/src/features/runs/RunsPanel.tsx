@@ -17,6 +17,7 @@ import {
   allowedCommands,
   pendingAgentRecovery,
   pendingGitChanges,
+  pendingGroupRestart,
   resolutionPayload,
 } from './controls'
 import { GroupSummarySection } from './GroupSummarySection'
@@ -129,7 +130,10 @@ export function RunScreen({
   const actions = data
     ? allowedCommands(data, diagnostics.data?.resume_target)
     : []
-  const readyToContinue = pendingAgentRecovery(data) || pendingGitChanges(data)
+  const readyToContinue =
+    pendingAgentRecovery(data) ||
+    pendingGitChanges(data) ||
+    pendingGroupRestart(data)
   return (
     <Modal onClose={onClose} busy={command.isPending} labelledBy="run-title">
       <div className="dialog wide run-screen">
@@ -602,7 +606,9 @@ export function ResolutionForm({
         Сохранение решения не запускает выполнение. Затем используйте
         «Продолжить».
       </p>
-      {reason === 'unknown_external_result' || recoveryActions.length > 0 ? (
+      {reason === 'unknown_external_result' ||
+      reason === 'model_group_exhausted' ||
+      recoveryActions.length > 0 ? (
         <>
           <label htmlFor="resolution-action">Действие после сверки</label>
           <select
@@ -612,6 +618,9 @@ export function ResolutionForm({
             required
           >
             <option value="">Выберите действие</option>
+            {reason === 'model_group_exhausted' ? (
+              <option value="restart_group">Начать группу заново</option>
+            ) : null}
             {recoveryActions.includes('continue_session') ? (
               <option value="continue_session">
                 Продолжить в той же сессии агента
@@ -633,6 +642,13 @@ export function ResolutionForm({
               </>
             ) : null}
           </select>
+          {action === 'restart_group' ? (
+            <p>
+              После нажатия «Продолжить» кандидаты актуальной группы будут
+              проверены с начала списка в текущем этапе. История попыток,
+              сделанные изменения в файлах и использованный бюджет сохраняются.
+            </p>
+          ) : null}
           {recoveringAgent ? (
             <p>
               {action === 'continue_session'
@@ -675,7 +691,7 @@ export function ResolutionForm({
           />
           Разрешаю новую попытку после устранения причины
         </label>
-      ) : recoveringAgent ? null : (
+      ) : recoveringAgent || reason === 'model_group_exhausted' ? null : (
         <>
           <label htmlFor="resolution-text">
             {reason === 'limit_exceeded'
@@ -701,7 +717,9 @@ export function ResolutionForm({
         <button type="button" className="quiet" onClick={onClose}>
           Закрыть решение
         </button>
-        <button type="submit">Сохранить решение</button>
+        <button type="submit" disabled={busy}>
+          Сохранить решение
+        </button>
       </footer>
     </form>
   )

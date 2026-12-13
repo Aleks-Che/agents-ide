@@ -324,6 +324,13 @@
       "AssistanceAnswer": {
         "additionalProperties": false,
         "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/AssistanceToolResult"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
           "content": {
             "title": "Content",
             "type": "string"
@@ -619,9 +626,9 @@
           }
         },
         "required": [
-          "target",
           "connection_id",
           "model_id",
+          "target",
           "message"
         ],
         "title": "AssistanceMessage",
@@ -737,17 +744,27 @@
             "title": "Description",
             "type": "string"
           },
+          "invocation": {
+            "default": "card",
+            "enum": [
+              "card",
+              "message"
+            ],
+            "title": "Invocation",
+            "type": "string"
+          },
           "name": {
             "enum": [
               "accept_git_head_and_resume",
               "accept_git_files_and_resume",
-              "refresh_commit_connection_and_resume"
+              "refresh_commit_connection_and_resume",
+              "repair_stage_configuration",
+              "repair_harness_installation"
             ],
             "title": "Name",
             "type": "string"
           },
           "requires_confirmation": {
-            "const": true,
             "default": true,
             "title": "Requires Confirmation",
             "type": "boolean"
@@ -784,6 +801,16 @@
             "title": "Comparison Id",
             "type": "string"
           },
+          "configuration_repair": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfigurationRepairSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "confirm_resume": {
             "const": true,
             "title": "Confirm Resume",
@@ -815,7 +842,9 @@
             "enum": [
               "accept_git_head_and_resume",
               "accept_git_files_and_resume",
-              "refresh_commit_connection_and_resume"
+              "refresh_commit_connection_and_resume",
+              "repair_stage_configuration",
+              "repair_harness_installation"
             ],
             "title": "Tool",
             "type": "string"
@@ -866,7 +895,9 @@
             "enum": [
               "accept_git_head_and_resume",
               "accept_git_files_and_resume",
-              "refresh_commit_connection_and_resume"
+              "refresh_commit_connection_and_resume",
+              "repair_stage_configuration",
+              "repair_harness_installation"
             ],
             "title": "Tool",
             "type": "string"
@@ -1357,6 +1388,160 @@
           }
         },
         "title": "CommitMessageSettings",
+        "type": "object"
+      },
+      "ConfigurationRepairDraft": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config"
+          }
+        },
+        "title": "ConfigurationRepairDraft",
+        "type": "object"
+      },
+      "ConfigurationRepairReview": {
+        "additionalProperties": false,
+        "properties": {
+          "blockers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "can_apply": {
+            "title": "Can Apply",
+            "type": "boolean"
+          },
+          "candidates": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "comparison_id": {
+            "title": "Comparison Id",
+            "type": "string"
+          },
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "current_config": {
+            "additionalProperties": true,
+            "title": "Current Config",
+            "type": "object"
+          },
+          "effect": {
+            "default": "Настройки сохранятся только для этого этапа в текущем запуске. Этап повторится с начала в новой сессии; завершённые этапы и история сохранятся, файлы не откатываются. Шаблон и общие настройки не изменятся. Агент сможет выполнять действия согласно выбранному профилю. Доступность модели и рабочая область проверяются снова при запуске.",
+            "title": "Effect",
+            "type": "string"
+          },
+          "errors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "execution_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Id"
+          },
+          "harnesses": {
+            "items": {
+              "$ref": "#/components/schemas/HarnessExecutableReview"
+            },
+            "title": "Harnesses",
+            "type": "array"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "node_type": {
+            "enum": [
+              "AgentTask",
+              "LLMRequest"
+            ],
+            "title": "Node Type",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "state_version": {
+            "title": "State Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "node_id",
+          "execution_id",
+          "node_type",
+          "state_version",
+          "comparison_id",
+          "current_config",
+          "config",
+          "candidates",
+          "harnesses",
+          "can_apply",
+          "blockers",
+          "errors"
+        ],
+        "title": "ConfigurationRepairReview",
+        "type": "object"
+      },
+      "ConfigurationRepairSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "execution_id": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Execution Id",
+            "type": "string"
+          },
+          "node_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Node Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "execution_id",
+          "config"
+        ],
+        "title": "ConfigurationRepairSelection",
         "type": "object"
       },
       "DiagnosticCase": {
@@ -2511,6 +2696,88 @@
           "id"
         ],
         "title": "HarnessCatalogModel",
+        "type": "object"
+      },
+      "HarnessExecutableReview": {
+        "additionalProperties": false,
+        "properties": {
+          "can_refresh": {
+            "title": "Can Refresh",
+            "type": "boolean"
+          },
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "current_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Path"
+          },
+          "current_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Problem"
+          },
+          "harness_kind": {
+            "title": "Harness Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pinned_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Path"
+          },
+          "pinned_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Problem"
+          },
+          "profile_id": {
+            "title": "Profile Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile_id",
+          "name",
+          "harness_kind",
+          "pinned_path",
+          "current_path",
+          "pinned_problem",
+          "current_problem",
+          "changed",
+          "can_refresh"
+        ],
+        "title": "HarnessExecutableReview",
         "type": "object"
       },
       "HarnessProbe": {
@@ -7785,12 +8052,85 @@
           }
         },
         "required": [
-          "target",
           "connection_id",
           "model_id",
+          "target",
           "diagnostic_revision"
         ],
         "title": "SuggestionsRequest",
+        "type": "object"
+      },
+      "TemplateAssistantAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "document": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PipelineDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "content",
+          "document"
+        ],
+        "title": "TemplateAssistantAnswer",
+        "type": "object"
+      },
+      "TemplateAssistantRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "document": {
+            "$ref": "#/components/schemas/PipelineDraft"
+          },
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/AssistanceTurn"
+            },
+            "maxItems": 12,
+            "title": "History",
+            "type": "array"
+          },
+          "message": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "model_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Model Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "model_id",
+          "expected_version",
+          "document",
+          "message"
+        ],
+        "title": "TemplateAssistantRequest",
         "type": "object"
       },
       "ValidationError": {
@@ -8343,6 +8683,58 @@
         ]
       }
     },
+    "/api/assistance/runs/{run_id}/configuration-review": {
+      "post": {
+        "operationId": "assistance_configuration_review_api_assistance_runs__run_id__configuration_review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigurationRepairDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigurationRepairReview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assistance Configuration Review",
+        "tags": [
+          "assistance"
+        ]
+      }
+    },
     "/api/assistance/suggestions": {
       "post": {
         "operationId": "assistance_suggestions_api_assistance_suggestions_post",
@@ -8379,6 +8771,58 @@
           }
         },
         "summary": "Assistance Suggestions",
+        "tags": [
+          "assistance"
+        ]
+      }
+    },
+    "/api/assistance/templates/{template_id}/messages": {
+      "post": {
+        "operationId": "template_assistant_message_api_assistance_templates__template_id__messages_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "title": "Template Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateAssistantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateAssistantAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Template Assistant Message",
         "tags": [
           "assistance"
         ]

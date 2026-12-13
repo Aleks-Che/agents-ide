@@ -23,6 +23,7 @@ import { AssistanceActions } from './context'
 import { AssistanceQuestions } from './AssistanceQuestions'
 import { AssistanceGitTool } from './AssistanceGitTool'
 import { AssistanceConnectionTool } from './AssistanceConnectionTool'
+import { AssistanceConfigurationTool } from './AssistanceConfigurationTool'
 import { DiagnosticGuide } from './DiagnosticGuide'
 import { targetKey } from './targets'
 import './assistance.css'
@@ -153,6 +154,28 @@ export function AssistanceProvider({
     }))
   }
 
+  function refreshRun(runId: string) {
+    for (const name of [
+      'run',
+      'run_snapshot',
+      'run_diagnostics',
+      'run_commands',
+      'chat_stage_history',
+      'chat_run_stream',
+    ])
+      void client.invalidateQueries({ queryKey: [name, runId] })
+    for (const name of [
+      'runs_summary',
+      'runs_for_chat',
+      'sidebar_activity',
+      'graph_editor_resources',
+      'installed_harnesses',
+      'harness_profiles',
+      'harness_catalog',
+    ])
+      void client.invalidateQueries({ queryKey: [name] })
+  }
+
   function resetConversation() {
     if (toolBusy) return
     requests.current.get(key)?.abort()
@@ -280,8 +303,8 @@ export function AssistanceProvider({
     }
   }, [picking])
 
-  async function send() {
-    const question = conversation.draft.trim()
+  async function send(message?: string) {
+    const question = (message ?? conversation.draft).trim()
     if (
       !question ||
       !csrf ||
@@ -314,6 +337,9 @@ export function AssistanceProvider({
       if (requests.current.get(key) !== controller || controller.signal.aborted)
         return
       client.setQueryData(['assistance-context', target], answer.context)
+      for (const action of answer.actions ?? []) {
+        refreshRun(action.run_id)
+      }
       updateConversation(key, {
         pending: undefined,
         draft: '',
@@ -663,10 +689,38 @@ export function AssistanceProvider({
                     </>
                   )}
                   {context.data?.tools?.map((tool) => {
+                    if (tool.invocation === 'message')
+                      return (
+                        <section
+                          className="assistance-tool"
+                          key={`${key}:${tool.run_id}:${tool.name}`}
+                        >
+                          <strong>{tool.title}</strong>
+                          <p>{tool.description}</p>
+                          <button
+                            disabled={
+                              !!conversation.pending ||
+                              toolBusy ||
+                              context.isError ||
+                              !selectedModel ||
+                              !csrf
+                            }
+                            onClick={() =>
+                              void send(
+                                `Исправь проблему с установкой агента самостоятельно и повтори остановленный этап. Запуск ${tool.run_id}, ${tool.title}. Сохрани выбранную модель, задание и режим доступа.`,
+                              )
+                            }
+                          >
+                            Исправить автоматически
+                          </button>
+                        </section>
+                      )
                     const Tool =
-                      tool.name === 'refresh_commit_connection_and_resume'
-                        ? AssistanceConnectionTool
-                        : AssistanceGitTool
+                      tool.name === 'repair_stage_configuration'
+                        ? AssistanceConfigurationTool
+                        : tool.name === 'refresh_commit_connection_and_resume'
+                          ? AssistanceConnectionTool
+                          : AssistanceGitTool
                     return (
                       <Tool
                         key={`${key}:${tool.run_id}:${tool.name}`}
@@ -691,12 +745,15 @@ export function AssistanceProvider({
                                     role: 'user',
                                     content:
                                       result.tool ===
-                                      'refresh_commit_connection_and_resume'
-                                        ? `Подтверждаю обновление проверенной версии подключения для GitCommit и продолжение запуска в «${tool.title}».`
+                                      'repair_stage_configuration'
+                                        ? `Подтверждаю исправление конфигурации и повтор этапа в «${tool.title}».`
                                         : result.tool ===
-                                            'accept_git_head_and_resume'
-                                          ? `Подтверждаю принятие проверенного HEAD и продолжение запуска в «${tool.title}».`
-                                          : `Подтверждаю принятие изменений файлов ${(result.accepted_paths ?? []).join(', ')} и продолжение запуска в «${tool.title}».`,
+                                            'refresh_commit_connection_and_resume'
+                                          ? `Подтверждаю обновление проверенной версии подключения для GitCommit и продолжение запуска в «${tool.title}».`
+                                          : result.tool ===
+                                              'accept_git_head_and_resume'
+                                            ? `Подтверждаю принятие проверенного HEAD и продолжение запуска в «${tool.title}».`
+                                            : `Подтверждаю принятие изменений файлов ${(result.accepted_paths ?? []).join(', ')} и продолжение запуска в «${tool.title}».`,
                                   },
                                   {
                                     role: 'assistant',
@@ -709,13 +766,7 @@ export function AssistanceProvider({
                           void client.invalidateQueries({
                             queryKey: ['assistance-context'],
                           })
-                          void client.invalidateQueries({ queryKey: ['runs'] })
-                          void client.invalidateQueries({
-                            queryKey: ['run', result.run_id],
-                          })
-                          void client.invalidateQueries({
-                            queryKey: ['sidebar_activity'],
-                          })
+                          refreshRun(result.run_id)
                         }}
                       />
                     )

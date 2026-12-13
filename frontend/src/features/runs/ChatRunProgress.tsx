@@ -16,6 +16,7 @@ import {
   type RunRecord,
 } from '../../api/runs'
 import { useCsrfToken } from '../../app/session'
+import { useAssistance } from '../assistance/context'
 import { ActivitySpinner } from '../../app/ActivityIndicators'
 import { ContextMenu } from '../../app/ContextMenu'
 import {
@@ -27,6 +28,7 @@ import {
   allowedCommands,
   pendingAgentRecovery,
   pendingGitChanges,
+  pendingGroupRestart,
 } from './controls'
 import {
   mergeEvents,
@@ -130,6 +132,7 @@ export function ChatRunProgress({
   onRestarted: (runId: string) => void
 }) {
   const csrf = useCsrfToken()
+  const assistance = useAssistance()
   const client = useQueryClient()
   const [live, setLive] = useState<EventEnvelope[]>([])
   const [resolution, setResolution] = useState(false)
@@ -248,7 +251,10 @@ export function ChatRunProgress({
   const events = mergeEvents(bootstrap.data?.events ?? [], live)
   const actions = run ? allowedCommands(run) : []
   const waiting = run?.waiting_reason
-  const readyToContinue = pendingAgentRecovery(run) || pendingGitChanges(run)
+  const readyToContinue =
+    pendingAgentRecovery(run) ||
+    pendingGitChanges(run) ||
+    pendingGroupRestart(run)
   const menuNode = nodes.find((node) => node.id === stageMenu?.nodeId)
   return (
     <section className="chat-run-progress" aria-label="Выполнение шаблона">
@@ -423,6 +429,19 @@ export function ChatRunProgress({
             <summary>Причина остановки</summary>
             <pre>{JSON.stringify(waiting.details, null, 2)}</pre>
           </details>
+          {waiting.code === 'configuration_invalid' && run && (
+            <button
+              onClick={() =>
+                assistance.open({
+                  zone: run.chat_id ? 'chat' : 'runs',
+                  project_id: run.project_id,
+                  ...(run.chat_id ? { chat_id: run.chat_id } : {}),
+                })
+              }
+            >
+              Исправить через ИИ-чат
+            </button>
+          )}
           {readyToContinue ? (
             <button
               type="button"

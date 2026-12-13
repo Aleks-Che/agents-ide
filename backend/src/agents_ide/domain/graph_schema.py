@@ -21,6 +21,10 @@ from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from typing import Any
 
+from agents_ide.domain.commit_messages import (
+    DEFAULT_GIT_TIMEOUT_SECONDS,
+    DEFAULT_MESSAGE_TIMEOUT_SECONDS,
+)
 from agents_ide.domain.schemas import MODEL_SELECTION
 
 # --------------------------------------------------------------------------- limits
@@ -350,6 +354,20 @@ def _git_commit_config() -> dict[str, Any]:
         "properties": {
             "message": {"type": "string", "maxLength": 512},
             "generate_message": {"type": "boolean"},
+            "message_timeout_seconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 86400,
+                "default": DEFAULT_MESSAGE_TIMEOUT_SECONDS,
+                "description": "Лимит ожидания сообщения коммита на одну попытку.",
+            },
+            "git_timeout_seconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 86400,
+                "default": DEFAULT_GIT_TIMEOUT_SECONDS,
+                "description": "Лимит одной команды Git, включая её hooks и подпись.",
+            },
             "message_generation": {
                 "type": "object",
                 "properties": {
@@ -454,6 +472,13 @@ _NODE_SCHEMAS: dict[str, Any] = {
         "properties": {
             **_node_base()["properties"],
             "type": {"const": "GitCommit"},
+            "max_retries": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5,
+                "default": 2,
+                "description": "Повторы временных сбоев генерации сообщения до записи коммита.",
+            },
             "config": _git_commit_config(),
         },
         "required": ["id", "type"],

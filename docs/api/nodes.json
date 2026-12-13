@@ -1184,6 +1184,13 @@
                     "generate_message": {
                       "type": "boolean"
                     },
+                    "git_timeout_seconds": {
+                      "default": 120,
+                      "description": "Лимит одной команды Git, включая её hooks и подпись.",
+                      "maximum": 86400,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
                     "hook_policy": {
                       "enum": [
                         "allow_pre_configured",
@@ -1222,6 +1229,13 @@
                       },
                       "type": "object"
                     },
+                    "message_timeout_seconds": {
+                      "default": 180,
+                      "description": "Лимит ожидания сообщения коммита на одну попытку.",
+                      "maximum": 86400,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
                     "no_changes_is_progress": {
                       "type": "boolean"
                     },
@@ -1243,6 +1257,8 @@
                   "type": "string"
                 },
                 "max_retries": {
+                  "default": 2,
+                  "description": "Повторы временных сбоев генерации сообщения до записи коммита.",
                   "maximum": 5,
                   "minimum": 0,
                   "type": "integer"
@@ -2171,6 +2187,13 @@
             "generate_message": {
               "type": "boolean"
             },
+            "git_timeout_seconds": {
+              "default": 120,
+              "description": "Лимит одной команды Git, включая её hooks и подпись.",
+              "maximum": 86400,
+              "minimum": 1,
+              "type": "integer"
+            },
             "hook_policy": {
               "enum": [
                 "allow_pre_configured",
@@ -2209,6 +2232,13 @@
               },
               "type": "object"
             },
+            "message_timeout_seconds": {
+              "default": 180,
+              "description": "Лимит ожидания сообщения коммита на одну попытку.",
+              "maximum": 86400,
+              "minimum": 1,
+              "type": "integer"
+            },
             "no_changes_is_progress": {
               "type": "boolean"
             },
@@ -2230,6 +2260,8 @@
           "type": "string"
         },
         "max_retries": {
+          "default": 2,
+          "description": "Повторы временных сбоев генерации сообщения до записи коммита.",
           "maximum": 5,
           "minimum": 0,
           "type": "integer"

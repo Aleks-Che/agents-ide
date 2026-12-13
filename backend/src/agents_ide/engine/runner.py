@@ -142,6 +142,7 @@ class Runner:
         self.nodes: dict[str, Any] = {}
         self.simulated = False
         self._attempt_id: str | None = None
+        self._active_call: tuple[str, threading.Thread] | None = None
         self._current_evidence: dict[str, Any] = {}
         self._opencode_live: dict[str, Any] = {}
         self._codex_live: dict[str, Any] = {}
@@ -180,6 +181,13 @@ class Runner:
             if self.abort.is_set():
                 raise AppError("queue_job_lost", "Worker запретил фиксацию результата", 409)
             session.commit()
+
+    @property
+    def finished_call_attempt_id(self) -> str | None:
+        """Proof for dispatcher cleanup, independent of the shared worker PID."""
+        if self._active_call and not self._active_call[1].is_alive():
+            return self._active_call[0]
+        return None
 
     @property
     def workspace_fingerprint_limit_bytes(self) -> int | None:
@@ -1502,6 +1510,7 @@ class Runner:
                 done.set()
 
         thread = threading.Thread(target=invoke, name="adapter-call", daemon=True)
+        self._active_call = (attempt_id, thread)
         thread.start()
         stop_started: float | None = None
         last_control_poll = 0.0
@@ -1991,6 +2000,18 @@ class Runner:
                 if wait := self._retry(visit, retries):
                     return wait
                 continue
+            if retryable and metadata.get("kind") == "git_commit":
+                return self._waiting(
+                    "configuration_invalid",
+                    {
+                        "node_id": node["id"],
+                        "error": result.error.code if result.error else "retryable_failure",
+                        "reason": "retry_limit_exceeded",
+                        "retries": retries,
+                        "last_error": result.error.details if result.error else {},
+                    },
+                    visit,
+                )
             if result.outcome == ExternalOutcome.CONFIRMED_FAILURE and safe:
                 return self._waiting(
                     "configuration_invalid",
@@ -3146,6 +3167,9 @@ class Runner:
                         {
                             "node_id": node["id"],
                             "error": result.error.code if result.error else "confirmed_failure",
+                            "message": result.error.message
+                            if result.error
+                            else "Ошибка конфигурации",
                             "reason": result.error.details.get("reason", result.error.code)
                             if result.error
                             else "confirmed_failure",
@@ -3567,9 +3591,14 @@ class Runner:
                         "reason": self.runtime["agent_handoff"]["reason"],
                     }
                 )
-                self.runtime["logical_evidence_hash"] = artifacts.compute_hash(
-                    artifacts.encode(self._evidence_package(session))
-                )
+                handoff_evidence = self._evidence_package(session)
+                if self.simulated or handoff_evidence["workspace_hash"] is not None:
+                    self.runtime["logical_evidence_hash"] = artifacts.compute_hash(
+                        artifacts.encode(handoff_evidence)
+                    )
+                # An unavailable Git proof must not replace the last valid one.
+                # After recovery, unchanged files can continue; changes still
+                # require reconciliation against the retained evidence.
             if (
                 result.no_effect
                 and result.error

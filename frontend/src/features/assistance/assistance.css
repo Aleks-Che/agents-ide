@@ -126,6 +126,18 @@
   border-radius: 8px;
   overflow-wrap: anywhere;
 }
+.assistance-tool fieldset {
+  min-width: 0;
+}
+.assistance-tool textarea,
+.assistance-tool select,
+.assistance-tool input:not([type='checkbox']) {
+  max-width: 100%;
+}
+.assistance-tool textarea {
+  width: 100%;
+  resize: vertical;
+}
 .assistance-suggestions {
   display: flex;
   flex-direction: column;

@@ -97,7 +97,9 @@ def claim_next_job(
                         "previous_owner": {
                             "pid": job.owner_pid,
                             "create_time": job.owner_create_time,
-                        },
+                        }
+                        if job.owner_pid is not None
+                        else target.get("previous_owner", {"pid": None, "create_time": None}),
                         "blockers": list(
                             dict.fromkeys([*target.get("blockers", []), "owner_expired"])
                         ),
@@ -216,7 +218,12 @@ def refresh_lease(
 
 
 def abandon_job(
-    session_factory: sessionmaker[Session], *, job_id: str, worker_id: str, generation: int
+    session_factory: sessionmaker[Session],
+    *,
+    job_id: str,
+    worker_id: str,
+    generation: int,
+    finished_call_attempt_id: str | None = None,
 ) -> None:
     """A finished dispatcher explicitly relinquishes ownership for recovery.
 
@@ -227,6 +234,23 @@ def abandon_job(
         begin_write(session)
         job = session.get(QueueJob, job_id)
         if job and job.claimed_by == worker_id and job.generation == generation:
+            run = session.get(Run, job.run_id)
+            if run is not None and run.worker_generation == generation:
+                runtime = json.loads(run.runtime_json)
+                call_owner = runtime.get("active_call_owner") or {}
+                if (
+                    finished_call_attempt_id
+                    and call_owner.get("attempt_id") == finished_call_attempt_id
+                ):
+                    runtime.pop("active_call_owner", None)
+                    run.runtime_json = json.dumps(runtime)
+                target = json.loads(run.resume_target_json or "{}")
+                target["previous_owner"] = {
+                    "pid": job.owner_pid,
+                    "create_time": job.owner_create_time,
+                    "dispatch_finished": True,
+                }
+                run.resume_target_json = json.dumps(target)
             job.owner_pid, job.owner_create_time = None, None
             job.lease_expires_at = 0
         session.commit()

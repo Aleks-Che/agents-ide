@@ -173,3 +173,38 @@ def test_maintenance_waits_for_live_owner_with_delayed_heartbeat(authenticated, 
     assert _busy(settings)
     abandon_job(factory, job_id=claim.job_id, worker_id="live", generation=claim.generation)
     assert not _busy(settings)
+
+
+def test_abandoned_dispatch_retains_unfinished_adapter_owner(authenticated, tmp_path):
+    import json
+
+    from test_stage4_review import make_run
+
+    from agents_ide.engine.queue import abandon_job, claim_next_job
+    from agents_ide.persistence.models import QueueJob, Run
+    from agents_ide.worker.processes import stored_processes_stopped
+
+    run, factory = make_run(authenticated, tmp_path)
+    claim = claim_next_job(factory, worker_id="shared", lease_seconds=30)
+    with factory() as session:
+        job = session.get(QueueJob, claim.job_id)
+        saved = session.get(Run, run["id"])
+        runtime = json.loads(saved.runtime_json)
+        runtime["active_call_owner"] = {
+            "pid": job.owner_pid,
+            "create_time": job.owner_create_time,
+            "attempt_id": "still-running",
+        }
+        saved.runtime_json = json.dumps(runtime)
+        session.commit()
+    abandon_job(
+        factory,
+        job_id=claim.job_id,
+        worker_id="shared",
+        generation=claim.generation,
+        finished_call_attempt_id="older-attempt",
+    )
+    with factory() as session:
+        saved = session.get(Run, run["id"])
+        assert json.loads(saved.runtime_json)["active_call_owner"]["attempt_id"] == "still-running"
+        assert not stored_processes_stopped(session, saved)

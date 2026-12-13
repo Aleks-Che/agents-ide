@@ -1,5 +1,8 @@
 """Shared defaults for generated Git commit messages."""
 
+DEFAULT_MESSAGE_TIMEOUT_SECONDS = 180
+DEFAULT_GIT_TIMEOUT_SECONDS = 120
+
 DEFAULT_COMMIT_MESSAGE_PROMPT = (
     "Write a Git commit message based only on the staged diff provided. "
     "Describe the actual changes and their purpose when evident. "

@@ -59,6 +59,7 @@ import {
 import { DataSchemaEditor, ObjectFields, SchemaField } from './SchemaFields'
 import { ExpressionEditor } from './ExpressionEditor'
 import { ExecutionReview, GraphTransfer } from './GraphTransfer'
+import { TemplateAssistant } from './TemplateAssistant'
 import './editor.css'
 
 type FlowNode = Node<
@@ -172,6 +173,7 @@ export function GraphEditor({
     )
   return (
     <GraphEditorForm
+      key={templateId}
       template={template.data}
       initialVersion={initialVersion ?? latestVersion}
       schemas={schemas.data}
@@ -431,6 +433,21 @@ function GraphEditorForm({
   return (
     <Modal onClose={requestClose} busy={busy} labelledBy="graph-editor-title">
       <div className="graph-editor">
+        <TemplateAssistant
+          templateId={template.id}
+          revision={revision}
+          document={doc}
+          disabled={busy}
+          readOnly={immutable}
+          onApply={(next) => {
+            change(next)
+            setReportState(null)
+            setSelectedNodeId(null)
+            setSelectedEdgeId(null)
+            setMeasurements({})
+            setCanvasRevision((value) => value + 1)
+          }}
+        />
         <header className="editor-header">
           <div>
             <span className="eyebrow">КОНСТРУКТОР</span>
@@ -811,6 +828,14 @@ function GraphEditorForm({
                           updateNode({ ...selectedNode, config })
                         }}
                       />
+                    ) : null}
+                    {selectedNode.type === 'GitCommit' ? (
+                      <p className="muted">
+                        По умолчанию: генерация сообщения — 180 секунд, команда
+                        Git — 120 секунд, 2 повтора временных сбоев генерации.
+                        Поле «Повторы» задаёт число дополнительных попыток.
+                        После начала записи коммита автоматического повтора нет.
+                      </p>
                     ) : null}
                     {selectedNode.type === 'GitCommit' ? (
                       <GitCommitMessageEditor

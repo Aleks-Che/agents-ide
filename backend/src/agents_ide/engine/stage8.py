@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -17,7 +18,11 @@ from agents_ide.adapters.base import (
     LLMAdapterRequest,
     LLMResult,
 )
-from agents_ide.domain.commit_messages import COMMIT_MESSAGE_LANGUAGES
+from agents_ide.domain.commit_messages import (
+    COMMIT_MESSAGE_LANGUAGES,
+    DEFAULT_GIT_TIMEOUT_SECONDS,
+    DEFAULT_MESSAGE_TIMEOUT_SECONDS,
+)
 from agents_ide.domain.graph_ast import ASTNode, evaluate, substitute
 from agents_ide.engine import artifacts, context_sources, visits
 from agents_ide.engine import git_commit as git
@@ -34,7 +39,11 @@ if TYPE_CHECKING:
 
 
 def transport(
-    runner: Runner, stop: threading.Event | None = None, deadline: float | None = None
+    runner: Runner,
+    stop: threading.Event | None = None,
+    deadline: float | None = None,
+    *,
+    command_timeout_seconds: float = DEFAULT_GIT_TIMEOUT_SECONDS,
 ) -> GitTransport:
     from agents_ide.worker.processes import ProcessRegistry, ProcessSupervisor
 
@@ -62,6 +71,7 @@ def transport(
         deadline,
         runner.snapshot.get("dependencies", {}).get("git", {}).get("executable"),
         supervisor.refresh_health,
+        command_timeout_seconds=command_timeout_seconds,
     )
 
 
@@ -399,7 +409,8 @@ def git_commit_node(
                     response_format="text",
                     stop_event=stop,
                     check_owned=runner._check_owned,
-                    deadline_at=None,
+                    deadline_at=time.time()
+                    + config.get("message_timeout_seconds", DEFAULT_MESSAGE_TIMEOUT_SECONDS),
                     attempt_index=visit.attempt_index,
                     visit_index=visit.visit_index,
                 )
@@ -422,15 +433,25 @@ def git_commit_node(
                     "Не удалось сгенерировать сообщение коммита",
                     409,
                     {
+                        **(generated.error.details if generated.error else {}),
                         "reason": generated.error.code
                         if generated.error
-                        else generated.outcome.value
+                        else generated.outcome.value,
                     },
                 )
             return generated.raw_text
 
         try:
-            with using_transport(transport(runner, stop, deadline)):
+            with using_transport(
+                transport(
+                    runner,
+                    stop,
+                    deadline,
+                    command_timeout_seconds=config.get(
+                        "git_timeout_seconds", DEFAULT_GIT_TIMEOUT_SECONDS
+                    ),
+                )
+            ):
                 result = git.execute(
                     workspace,
                     baseline,
@@ -446,8 +467,31 @@ def git_commit_node(
                 "limit_exceeded",
             }:
                 raise
+            # Generation is a text-only call before the durable Git intent.
+            # Even a lost provider response cannot have committed anything.
+            # Keep this retry policy local: agent calls can have side effects.
+            retryable = (
+                exc.code == "commit_message_generation_failed"
+                and generated is not None
+                and not stop.is_set()
+                and (
+                    generated.outcome == ExternalOutcome.RETRYABLE_FAILURE
+                    or (
+                        generated.error is not None
+                        and generated.error.code
+                        in {
+                            "provider_transport_error",
+                            "provider_read_timeout",
+                            "provider_response_unknown",
+                            "provider_unavailable",
+                        }
+                    )
+                )
+            )
             return LLMResult(
-                ExternalOutcome.CONFIRMED_FAILURE,
+                ExternalOutcome.RETRYABLE_FAILURE
+                if retryable
+                else ExternalOutcome.CONFIRMED_FAILURE,
                 "",
                 None,
                 None,
@@ -486,7 +530,7 @@ def git_commit_node(
         },
         metadata={"kind": "git_commit"},
         count_external=True,
-        allow_retry=False,
+        allow_retry=True,
     )
 
 

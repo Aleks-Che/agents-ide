@@ -338,7 +338,13 @@ def dispatch_once(
         finally:
             stop_renewal.set()
             thread.join(timeout=2)
-            abandon_job(factory, job_id=job.job_id, worker_id=worker_id, generation=job.generation)
+            abandon_job(
+                factory,
+                job_id=job.job_id,
+                worker_id=worker_id,
+                generation=job.generation,
+                finished_call_attempt_id=runner.finished_call_attempt_id,
+            )
             if registry is not None:
                 with registry.lock:
                     registry.aborts.pop(job.run_id, None)

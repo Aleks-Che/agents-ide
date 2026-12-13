@@ -3,6 +3,7 @@ import { connectRunStream } from '../src/app/useRunStream'
 import {
   allowedCommands,
   pendingAgentRecovery,
+  pendingGroupRestart,
   resolutionPayload,
 } from '../src/features/runs/controls'
 import type { RunRecord } from '../src/api/runs'
@@ -246,6 +247,27 @@ describe('Run event transport', () => {
 })
 
 describe('Run controls and binding drafts', () => {
+  it('saves an exhausted group restart without requiring JSON data', () => {
+    const run = {
+      state: 'waiting_input',
+      waiting_reason: { code: 'model_group_exhausted' },
+    } as RunRecord
+    expect(resolutionPayload(run, '', 'restart_group')).toEqual({
+      restart_group: true,
+    })
+    expect(() => resolutionPayload(run, '{}', '')).toThrow('Выберите действие')
+    expect(() =>
+      resolutionPayload({} as RunRecord, '', 'restart_group'),
+    ).toThrow()
+    expect(pendingGroupRestart(run)).toBe(false)
+    const saved = {
+      ...run,
+      runtime: { pending_group_restart: { execution_id: 'stage' } },
+    }
+    expect(pendingGroupRestart(saved)).toBe(true)
+    expect(pendingGroupRestart({ ...saved, state: 'queued' })).toBe(false)
+    expect(pendingGroupRestart({ ...saved, waiting_reason: null })).toBe(false)
+  })
   it('matches recovery and waiting action restrictions', () => {
     expect(allowedCommands({ state: 'recovering' } as RunRecord)).toEqual([
       'stop',

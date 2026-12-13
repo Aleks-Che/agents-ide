@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
 from agents_ide.adapters.history import tool_summaries
-from agents_ide.domain.common import to_json
+from agents_ide.domain.common import to_json, utc_now
 from agents_ide.domain.schemas import RunCommand
 from agents_ide.engine import artifacts
 from agents_ide.engine.run_configuration import effective_snapshot
@@ -166,12 +166,16 @@ def prepare_agent_recovery(session: Session, run: Run, command: RunCommand) -> d
         attempt is None
         or attempt.execution_id != run.current_execution_id
         or attempt.status not in {"unknown", "failed", "interrupted"}
-        or attempt.finished_at is None
         or any(a.id != attempt.id for a in unsettled_attempts(session, run))
     ):
         raise AppError("reconciliation_required", "Предыдущая попытка ещё не завершена", 409)
     if not stored_processes_stopped(session, run):
         raise AppError("reconciliation_required", "Дождитесь остановки прежнего исполнителя", 409)
+    # A worker crash or failed result write may leave an unknown attempt without
+    # finished_at. Recheck its processes now, rather than trusting stale recovery
+    # evidence. This confirms only that execution stopped, never its outcome.
+    if attempt.finished_at is None:
+        attempt.finished_at = utc_now()
     native_row = session.scalar(select(AgentSession).where(AgentSession.attempt_id == attempt.id))
     runtime = json.loads(run.runtime_json)
     from agents_ide.services.live_groups import refresh_groups, save_group_dependencies
@@ -232,6 +236,7 @@ def prepare_agent_recovery(session: Session, run: Run, command: RunCommand) -> d
     # Readiness lasts until resume consumes this decision. The audit above must
     # remain for reconciliation, including failures before a new attempt exists.
     runtime["pending_agent_recovery"] = {**value, "execution_id": attempt.execution_id}
+    runtime.pop("pending_group_restart", None)
     runtime["candidate_retries"] = 0
     runtime["retry_at"] = None
     runtime["logical_evidence_hash"] = None

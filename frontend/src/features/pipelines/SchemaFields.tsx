@@ -15,6 +15,8 @@ const names: Record<string, string> = {
   success_exit_codes: 'Успешные коды выхода',
   required: 'Обязательный',
   timeout_seconds: 'Тайм-аут (секунды)',
+  message_timeout_seconds: 'Тайм-аут генерации сообщения (секунды)',
+  git_timeout_seconds: 'Тайм-аут команды Git (секунды)',
   max_retries: 'Повторы',
   response_format: 'Формат ответа',
   output_schema: 'Схема результата',

@@ -28,6 +28,7 @@ def main() -> None:
         repository / name
         for name in (
             "README.md",
+            "start.cmd",
             "backend/pyproject.toml",
             "backend/uv.lock",
             "backend/.python-version",

@@ -301,6 +301,103 @@ def test_recovery_rejects_stale_attempt_and_active_owner(
     assert active.json()["code"] == "reconciliation_required"
 
 
+def test_dispatch_failure_after_call_allows_same_session_continuation(
+    authenticated, settings, tmp_path, launch_fixture, monkeypatch
+):
+    from agents_ide.engine.runner import Runner
+    from agents_ide.worker.main import dispatch_once
+
+    run, _ = seed(
+        authenticated,
+        tmp_path,
+        roles=("reviewer",),
+        group=True,
+        first_group_model="recoverable-quota",
+    )
+    client, _ = authenticated
+    factory = client.app.state.session_factory
+
+    def fail_save(*_):
+        raise MemoryError("injected result write failure")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(Runner, "_save_attempt", fail_save)
+        with pytest.raises(MemoryError):
+            dispatch_once(settings, "shared-worker", factory)
+    with factory() as db:
+        saved = db.get(Run, run["id"])
+        attempt_id, execution_id = saved.current_attempt_id, saved.current_execution_id
+        assert "active_call_owner" not in json.loads(saved.runtime_json)
+        assert json.loads(saved.resume_target_json)["previous_owner"]["dispatch_finished"]
+    # Recovery happens while the shared worker process is still alive.
+    result = runner_for(client, settings).execute(run["id"])
+    assert result.waiting_reason.code == "unknown_external_result"
+    assert result.waiting_reason.details["stopped"] is True
+    with factory() as db:
+        attempt = db.get(StepAttempt, attempt_id)
+        assert attempt.status == "unknown" and attempt.finished_at is not None
+    response = command(
+        authenticated,
+        run,
+        "resolve",
+        {"agent_recovery": {"attempt_id": attempt_id, "action": "continue_session"}},
+    )
+    assert response.status_code == 200, response.text
+    assert command(authenticated, run, "resume").status_code == 200
+    result = runner_for(client, settings).execute(run["id"])
+    assert result.final_state == "completed", result
+    rows = [json.loads(line) for line in launch_fixture[1].read_text().splitlines()]
+    messages = [r for r in rows if r["path"].endswith("/message")]
+    assert len(messages) == 2 and messages[0]["path"] == messages[1]["path"]
+    with factory() as db:
+        attempts = db.scalars(
+            select(StepAttempt)
+            .where(StepAttempt.execution_id == execution_id)
+            .order_by(StepAttempt.attempt_index)
+        ).all()
+        assert [a.status for a in attempts] == ["unknown", "succeeded"]
+
+
+@pytest.mark.parametrize("owner", ["dead", "alive", "missing"])
+def test_legacy_unfinished_attempt_rechecks_owner_before_continuation(
+    authenticated, settings, tmp_path, launch_fixture, monkeypatch, owner
+):
+    import psutil
+
+    run = legacy_wait(authenticated, settings, tmp_path, monkeypatch)
+    client, _ = authenticated
+    with client.app.state.session_factory() as db:
+        saved = db.get(Run, run["id"])
+        attempt_id = saved.current_attempt_id
+        db.get(StepAttempt, attempt_id).finished_at = None
+        runtime = json.loads(saved.runtime_json)
+        if owner != "missing":
+            runtime["active_call_owner"] = {
+                "pid": psutil.Process().pid if owner == "alive" else 999999999,
+                "create_time": psutil.Process().create_time() if owner == "alive" else 1,
+                "attempt_id": attempt_id,
+            }
+        saved.runtime_json = json.dumps(runtime)
+        target = json.loads(saved.resume_target_json)
+        target["previous_owner"] = {"pid": None, "create_time": None}
+        saved.resume_target_json = json.dumps(target)
+        db.commit()
+    response = command(
+        authenticated,
+        run,
+        "resolve",
+        {"agent_recovery": {"attempt_id": attempt_id, "action": "continue_session"}},
+    )
+    assert response.status_code == (200 if owner == "dead" else 409), response.text
+    with client.app.state.session_factory() as db:
+        attempt = db.get(StepAttempt, attempt_id)
+        assert attempt.status == "unknown"
+        assert (attempt.finished_at is not None) == (owner == "dead")
+    if owner == "dead":
+        assert command(authenticated, run, "resume").status_code == 200
+        assert runner_for(client, settings).execute(run["id"]).final_state == "completed"
+
+
 def test_continuation_that_hits_quota_again_transfers_the_same_history(
     authenticated, settings, tmp_path, launch_fixture, monkeypatch
 ):

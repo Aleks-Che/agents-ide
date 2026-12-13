@@ -95,8 +95,36 @@ def _resolve(session: Session, run: Run, command: RunCommand) -> dict[str, Any]:
         "agent_recovery",
         "git_changes",
         "commit_connection",
+        "restart_group",
     }:
         raise AppError("resolution_invalid", "Неизвестные поля решения", 422)
+    if "restart_group" in payload:
+        runtime = json.loads(run.runtime_json)
+        waiting = (
+            json.loads(run.waiting_reason_json or "null") or runtime.get("waiting_reason") or {}
+        )
+        config = (
+            effective_snapshot(run)
+            .get("dependencies", {})
+            .get("nodes", {})
+            .get(run.current_node_id, {})
+        )
+        if (
+            set(payload) != {"restart_group"}
+            or payload["restart_group"] is not True
+            or waiting.get("code") != "model_group_exhausted"
+            or not config.get("model_group_id")
+            or not run.current_execution_id
+        ):
+            raise AppError(
+                "resolution_invalid", "Повтор группы доступен после исчерпания кандидатов", 422
+            )
+        # Save intent only. Resume rechecks availability and reconciliation before
+        # starting one new round in the same execution, with the existing budget.
+        runtime["pending_group_restart"] = {"execution_id": run.current_execution_id}
+        runtime.pop("pending_agent_recovery", None)
+        run.runtime_json = to_json(runtime)
+        return {"applied": True, "group_restart_pending": True}
     if "commit_connection" in payload:
         from agents_ide.services.commit_connection import accept_connection
 
@@ -348,6 +376,9 @@ def _check_resume(session: Session, run: Run) -> None:
             )
             reset_stopped_agent(runtime, session_id)
     blockers = target.get("blockers", [])
+    restart_group = runtime.get("pending_group_restart", {}).get("execution_id")
+    if restart_group and restart_group == run.current_execution_id:
+        blockers = list(dict.fromkeys([*blockers, "model_group_exhausted"]))
     for code in blockers:
         if code == "limit_exceeded":
             from agents_ide.engine.loops import loop_key, loop_limit
@@ -428,6 +459,10 @@ def _check_resume(session: Session, run: Run) -> None:
                 raise AppError("model_unavailable", "Нет доступного кандидата из snapshot", 409)
             runtime.update(next_candidate_index=0, candidate_index=None, candidate_retries=0)
             runtime["selection_round"] = runtime.get("selection_round", 0) + 1
+            if restart_group:
+                continuation = runtime.pop("agent_continuation", {})
+                if continuation.get("handoff_context"):
+                    runtime["agent_handoff"] = continuation["handoff_context"]
         elif code in {"invalid_response_format", "permission_required"}:
             if code == "invalid_response_format" and (
                 runtime.get("json_reprocessing", {}).get("attempt_id") == run.current_attempt_id
@@ -451,6 +486,16 @@ def _check_resume(session: Session, run: Run) -> None:
             # Old runs may still carry the removed verification gate. Git safety
             # checks run again in the worker before the commit can be attempted.
             continue
+        elif (
+            code == "configuration_invalid"
+            and waiting.get("details", {}).get("reason") == "git_unavailable"
+        ):
+            from agents_ide.domain.workspace import collect_workspace
+            from agents_ide.engine.worktrees import effective_workspace
+
+            # Inspect the retained worktree, not just the source checkout. The
+            # worker repeats identity, HEAD and file guards before dispatch.
+            collect_workspace(effective_workspace(snapshot, runtime)["workspace_path"])
         elif (
             code == "configuration_invalid"
             and json.loads(run.waiting_reason_json or "{}").get("details", {}).get("reason")
@@ -507,6 +552,7 @@ def _check_resume(session: Session, run: Run) -> None:
             )
     target["blockers"] = []
     runtime.pop("pending_agent_recovery", None)
+    runtime.pop("pending_group_restart", None)
     if target.get("action") == "reconcile":
         target["action"] = "retry_attempt" if target.get("execution_id") else "dispatch_next"
     run.resume_target_json, run.runtime_json = to_json(target), to_json(runtime)

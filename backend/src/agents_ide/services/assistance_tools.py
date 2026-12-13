@@ -1,4 +1,4 @@
-"""Narrow assistant actions, executed only after a concrete UI confirmation."""
+"""Narrow assistant actions with card confirmation or explicit message invocation."""
 
 import hashlib
 from typing import Any, Literal
@@ -11,6 +11,7 @@ from agents_ide.errors import AppError
 from agents_ide.logging import redact
 from agents_ide.persistence.models import Chat, Project, Run
 from agents_ide.services.assistance_catalog import AssistanceTarget
+from agents_ide.services.configuration_repair import ConfigurationRepairSelection
 from agents_ide.services.mapping import get_or_404
 from agents_ide.services.runs import submit_command
 from agents_ide.services.transactions import begin_write
@@ -19,6 +20,8 @@ ToolName = Literal[
     "accept_git_head_and_resume",
     "accept_git_files_and_resume",
     "refresh_commit_connection_and_resume",
+    "repair_stage_configuration",
+    "repair_harness_installation",
 ]
 
 
@@ -28,7 +31,8 @@ class AssistanceTool(ApiOutput):
     title: str
     description: str
     confirmation_label: str
-    requires_confirmation: Literal[True] = True
+    requires_confirmation: bool = True
+    invocation: Literal["card", "message"] = "card"
 
 
 def git_acceptance_tool(run_id: str, title: str, kind: str | None) -> AssistanceTool | None:
@@ -63,9 +67,14 @@ class AssistanceToolRequest(ApiModel):
     paths: list[str] = Field(default_factory=list, max_length=100)
     acknowledge_risk: Literal[True]
     confirm_resume: Literal[True]
+    configuration_repair: ConfigurationRepairSelection | None = None
 
     @model_validator(mode="after")
     def validate_selection(self) -> "AssistanceToolRequest":
+        if (self.tool == "repair_stage_configuration") != (self.configuration_repair is not None):
+            raise ValueError(
+                "Настройки этапа нужны только для инструмента исправления конфигурации"
+            )
         if self.tool != "accept_git_files_and_resume" and self.paths:
             raise ValueError("Этот инструмент не поддерживает выбор файлов")
         if self.tool == "accept_git_files_and_resume" and (
@@ -85,6 +94,10 @@ class AssistanceToolResult(ApiOutput):
 
 
 def execute(session: Session, payload: AssistanceToolRequest) -> AssistanceToolResult:
+    if payload.tool == "repair_harness_installation":
+        raise AppError(
+            "assistance_message_required", "Попросите помощника исправить запуск в чате.", 422
+        )
     # Both commands share the API transaction and write lock. A failed resume
     # rolls back acceptance too; workers cannot observe a half-applied action.
     begin_write(session)
@@ -105,6 +118,40 @@ def execute(session: Session, payload: AssistanceToolRequest) -> AssistanceToolR
     # Stable IDs permit replay after a lost HTTP response without executing the
     # commands again. Original versions are preserved even on a later replay.
     identity = f"assistance:{payload.tool}:{run.id}:{payload.comparison_id}"
+    if payload.tool == "repair_stage_configuration":
+        assert payload.configuration_repair is not None
+        selection = payload.configuration_repair
+        command_id = hashlib.sha256(f"{identity}:restart_stage".encode()).hexdigest()
+        submit_command(
+            session,
+            run.id,
+            RunCommand(
+                command_id=command_id,
+                command_type="restart_stage",
+                expected_state_version=payload.expected_state_version,
+                payload={
+                    "node_id": selection.node_id,
+                    "execution_id": selection.execution_id,
+                    "configuration_repair": {
+                        "config": selection.config,
+                        "comparison_id": payload.comparison_id,
+                    },
+                },
+            ),
+            initiator="assistance",
+        )
+        return AssistanceToolResult(
+            tool=payload.tool,
+            run_id=run.id,
+            state=run.state,
+            command_ids=[command_id],
+            content=(
+                f"Настройки этапа {selection.node_id} сохранены для текущего запуска. "
+                "Этап поставлен в очередь на повтор с начала; завершённые этапы и история "
+                "сохранены. Результат выполнения ещё не получен. "
+                f"Текущее состояние запуска: {run.state}."
+            ),
+        )
     command_ids = [
         hashlib.sha256(f"{identity}:{kind}".encode()).hexdigest() for kind in ("resolve", "resume")
     ]

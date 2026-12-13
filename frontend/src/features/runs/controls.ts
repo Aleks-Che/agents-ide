@@ -25,6 +25,18 @@ export function pendingAgentRecovery(run?: RunRecord): boolean {
   )
 }
 
+export function pendingGroupRestart(run?: RunRecord): boolean {
+  return (
+    !!run &&
+    ['waiting_input', 'paused', 'stopped'].includes(run.state) &&
+    run.waiting_reason?.code === 'model_group_exhausted' &&
+    !!(
+      run.runtime?.pending_group_restart as
+        { execution_id?: string } | undefined
+    )?.execution_id
+  )
+}
+
 export function allowedCommands(
   run: RunRecord,
   target?: Record<string, unknown>,
@@ -64,6 +76,11 @@ export function resolutionPayload(
     run.waiting_reason ??
     (run.runtime?.waiting_reason as RunRecord['waiting_reason'])
   const code = reason?.code ?? run.runtime?.waiting_code
+  if (action === 'restart_group') {
+    if (code !== 'model_group_exhausted')
+      throw new Error('Повтор группы доступен после исчерпания кандидатов.')
+    return { restart_group: true }
+  }
   if (['continue_session', 'next_candidate'].includes(action)) {
     const recovery = reason?.resolution_schema?.agent_recovery as
       { attempt_id?: string; actions?: string[] } | undefined
@@ -103,6 +120,8 @@ export function resolutionPayload(
       reconciliation: { attempt_id: attempt, action, evidence: text.trim() },
     }
   }
+  if (code === 'model_group_exhausted')
+    throw new Error('Выберите действие для группы.')
   const data: unknown = JSON.parse(text)
   if (
     data === null ||

@@ -120,7 +120,10 @@ def prepare_restart(session: Session, run: Run, command: RunCommand) -> tuple[st
     from agents_ide.worker.processes import stored_processes_stopped
 
     payload = command.payload
-    if set(payload) != {"node_id", "execution_id"}:
+    if set(payload) not in (
+        {"node_id", "execution_id"},
+        {"node_id", "execution_id", "configuration_repair"},
+    ):
         raise AppError("stage_restart_invalid", "Укажите этап и его попытку выполнения", 422)
     execution_id = payload["execution_id"]
     execution = session.get(StepExecution, execution_id) if isinstance(execution_id, str) else None
@@ -152,7 +155,32 @@ def prepare_restart(session: Session, run: Run, command: RunCommand) -> tuple[st
         )
     from agents_ide.services.stage_configuration import capture_stage_configuration
 
-    configuration = capture_stage_configuration(session, run)
+    configuration: dict[str, Any] | None
+    if "configuration_repair" in payload:
+        from agents_ide.services.configuration_repair import (
+            ConfigurationRepairSelection,
+            prepare_configuration,
+        )
+
+        repair = payload["configuration_repair"]
+        if (
+            not isinstance(repair, dict)
+            or set(repair) != {"config", "comparison_id"}
+            or not isinstance(repair["config"], dict)
+        ):
+            raise AppError(
+                "configuration_repair_invalid", "Нужны настройки и результат проверки.", 422
+            )
+        configuration = prepare_configuration(
+            session,
+            run,
+            ConfigurationRepairSelection(
+                node_id=execution.node_id, execution_id=execution.id, config=repair["config"]
+            ),
+            repair["comparison_id"],
+        )
+    else:
+        configuration = capture_stage_configuration(session, run)
     if configuration is not None:
         runtime["pending_stage_configuration"] = {
             "command_id": command.command_id,
