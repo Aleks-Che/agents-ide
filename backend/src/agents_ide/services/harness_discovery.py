@@ -37,7 +37,11 @@ def resolve_installation(kind: str, path: Path) -> Path | None:
     # executable; never parse or execute a wrapper as shell code.
     root = path.parent / "node_modules"
     patterns = (
-        ("opencode-ai/bin/opencode.exe", "opencode-ai/node_modules/opencode-*/bin/opencode.exe")
+        (
+            "@opencode/cli/bin/opencode.exe",
+            "opencode-ai/bin/opencode.exe",
+            "opencode-ai/node_modules/opencode-*/bin/opencode.exe",
+        )
         if kind == "opencode"
         else (
             "@openai/codex/vendor/*/codex/codex.exe",

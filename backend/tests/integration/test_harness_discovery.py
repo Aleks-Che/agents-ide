@@ -293,10 +293,11 @@ def test_refresh_keeps_existing_custom_executable(
     assert calls == [str(custom_binary)]
 
 
-def test_npm_wrapper_resolves_native_binary_without_running_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize("package", ["opencode-ai", "@opencode/cli"])
+def test_npm_wrapper_resolves_native_binary_without_running_it(tmp_path, monkeypatch, package):
     wrapper = tmp_path / "opencode.cmd"
     wrapper.write_text("must never execute")
-    native = tmp_path / "node_modules/opencode-ai/bin/opencode.exe"
+    native = tmp_path / "node_modules" / package / "bin/opencode.exe"
     native.parent.mkdir(parents=True)
     native.touch()
     monkeypatch.setattr(harness_discovery, "native_executable", lambda path: path == native)

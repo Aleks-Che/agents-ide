@@ -57,6 +57,7 @@ from agents_ide.domain.schemas import (
     CommandAccepted,
     DraftPublish,
     GeneralSettings,
+    HarnessCapabilityReport,
     HarnessProbe,
     HarnessProfile,
     HarnessProfileCatalog,
@@ -124,6 +125,7 @@ from agents_ide.services import (
     general_settings,
     groups,
     harness,
+    harness_capabilities,
     planning,
     projects,
     runs,
@@ -131,7 +133,19 @@ from agents_ide.services import (
 )
 from agents_ide.services.git_changes import GitChangesReview, review_changes
 from agents_ide.services.run_observation import HistoryCategory, HistoryPage, read_history
-from agents_ide.services.sidebar_activity import SidebarActivity, sidebar_activity
+from agents_ide.services.run_review import (
+    ReviewDraft,
+    SaveReviewDraft,
+    WorkspaceReview,
+    read_review,
+    save_draft,
+)
+from agents_ide.services.sidebar_activity import (
+    AttentionItem,
+    SidebarActivity,
+    attention_items,
+    sidebar_activity,
+)
 
 router = APIRouter(prefix="/api", tags=["domain"])
 
@@ -144,6 +158,11 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 @router.get("/sidebar/activity", response_model=SidebarActivity)
 def sidebar_activity_endpoint(session: SessionDep) -> SidebarActivity:
     return sidebar_activity(session)
+
+
+@router.get("/sidebar/attention", response_model=list[AttentionItem])
+def attention_endpoint(session: SessionDep) -> list[AttentionItem]:
+    return attention_items(session)
 
 
 @router.get("/settings/general", response_model=GeneralSettings)
@@ -615,6 +634,16 @@ def harness_test_endpoint(session: SessionDep, harness_id: str) -> HarnessProbe:
     return harness.probe_harness(session, harness_id)
 
 
+@router.get("/harness_profiles/{harness_id}/capabilities", response_model=HarnessCapabilityReport)
+def harness_capabilities_endpoint(session: SessionDep, harness_id: str) -> HarnessCapabilityReport:
+    return harness_capabilities.read_report(session, harness_id)
+
+
+@router.post("/harness_profiles/{harness_id}/capabilities", response_model=HarnessCapabilityReport)
+def probe_capabilities_endpoint(session: SessionDep, harness_id: str) -> HarnessCapabilityReport:
+    return harness_capabilities.probe(session, harness_id)
+
+
 # ----------------------------------------------------------------------------- Runs
 
 
@@ -737,6 +766,18 @@ def run_diagnostics_endpoint(session: SessionDep, run_id: str) -> dict[str, Any]
 @router.get("/runs/{run_id}/git-changes", response_model=GitChangesReview)
 def git_changes_endpoint(session: SessionDep, run_id: str) -> GitChangesReview:
     return review_changes(session, run_id)
+
+
+@router.get("/runs/{run_id}/review", response_model=WorkspaceReview)
+def workspace_review_endpoint(
+    session: SessionDep, run_id: str, path: str | None = None
+) -> WorkspaceReview:
+    return read_review(session, run_id, path)
+
+
+@router.put("/runs/{run_id}/review", response_model=ReviewDraft)
+def save_review_endpoint(session: SessionDep, run_id: str, payload: SaveReviewDraft) -> ReviewDraft:
+    return save_draft(session, run_id, payload)
 
 
 @router.get("/runs/{run_id}/snapshot", response_model=RunSnapshot)

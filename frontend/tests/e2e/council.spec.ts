@@ -201,6 +201,16 @@ test('Council recovers creation, reviews complete plan, confirms revision and su
     await expect(
       dialog.getByText('Unified visible plan', { exact: true }),
     ).toBeVisible()
+    await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click()
+    await page.getByRole('button', { name: 'Нужен ответ', exact: true }).click()
+    const inboxJob = page
+      .getByRole('region', { name: 'Нужен ответ' })
+      .getByRole('listitem')
+      .filter({ hasText: 'Planning chat' })
+    await inboxJob.getByRole('button', { name: 'Открыть' }).click()
+    await expect(
+      dialog.getByText('Unified visible plan', { exact: true }),
+    ).toBeVisible()
     expect(calls.map((c) => c.model)).toEqual(['first', 'second', 'merge'])
     expect(JSON.stringify(calls[2].messages)).toContain('Draft for first')
     expect(JSON.stringify(calls[2].messages)).toContain('Draft for second')
@@ -249,6 +259,7 @@ test('Council recovers creation, reviews complete plan, confirms revision and su
       dialog.getByRole('heading', { name: /Ревизия 3 .*подтверждена/ }),
     ).toBeVisible()
     await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click()
+    await expect(inboxJob).toHaveCount(0)
     await page.reload()
     await page.getByRole('option', { name: /Council review/ }).click()
     await page

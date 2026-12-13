@@ -190,6 +190,9 @@ test('automatic repair button sends a chat instruction and the server actually r
     await page.getByRole('option', { name: /Фронтэнд/ }).click()
     await page.getByRole('button', { name: 'Исправить через ИИ-чат' }).click()
     const assistant = page.getByRole('dialog', { name: 'ИИ-помощник' })
+    await assistant
+      .getByRole('combobox', { name: 'Модель', exact: true })
+      .selectOption(`${connection.id}:repair-model`)
     const responsePromise = page.waitForResponse('**/api/assistance/messages')
     await assistant
       .getByRole('button', { name: 'Исправить автоматически', exact: true })

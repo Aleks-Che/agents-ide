@@ -2570,6 +2570,18 @@ class Runner:
         ) or config.get("prompt", "")
         with self.session_factory() as session:
             prompt = substitute(template, self._context(session), strict=True)
+            feedback = self.runtime.get("stage_review_feedback", {})
+            if (
+                node["type"] == "AgentTask"
+                and feedback.get("node_id") == node["id"]
+                and feedback.get("visit_index") == visit.visit_index
+                and feedback.get("cycle_id") == visit.cycle_id
+            ):
+                from agents_ide.services.run_review import review_prompt
+
+                prompt += review_prompt(
+                    session, self.run_id, feedback["notes"], verify=not visit.attempt_index
+                )
         task_prompt = prompt
         continuation = self.runtime.get("agent_continuation", {})
         if continuation.get("execution_id") != visit.execution_id:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from typing import Any, Literal
 
 from pydantic import Field
 from sqlalchemy import func, select, true
@@ -17,6 +18,7 @@ from agents_ide.persistence.models import (
     Project,
     Run,
     RunEvent,
+    StepAttempt,
 )
 
 RUNNING_STATES = {
@@ -42,9 +44,24 @@ class SidebarActivity(ApiOutput):
     chats: dict[str, ActivityStatus] = Field(default_factory=dict)
 
 
-def _runs_awaiting_input(
+class AttentionItem(ApiOutput):
+    id: str
+    kind: Literal["run", "planning"]
+    project_id: str
+    project_name: str
+    chat_id: str | None
+    chat_title: str | None
+    state: str
+    reason: str
+    preview: str
+    attempt_id: str | None = None
+    question_id: str | None = None
+    updated_at: float
+
+
+def _pending_agent_inputs(
     session: Session, project_id: str | None = None, chat_id: str | None = None
-) -> set[str]:
+) -> dict[str, dict[str, Any]]:
     # Questions and permission prompts do not change the Run's running state.
     # Only the current attempt can require a reply; ignore stale attempt events.
     events = session.execute(
@@ -75,17 +92,28 @@ def _runs_awaiting_input(
         if artifact_ids
         else {}
     )
-    pending: set[tuple[str, str]] = set()
+    pending: dict[str, dict[str, dict[str, Any]]] = {}
     for event, payload in zip(events, payloads, strict=True):
         artifact = artifacts.get(payload.get("artifact_id"))
         if artifact and artifact.run_id == event.run_id:
             payload = json.loads(artifact.body_json or "{}")
-        key = (event.run_id, str(payload.get("question_id", "")))
+        requests = pending.setdefault(event.run_id, {})
+        key = str(payload.get("question_id", ""))
         if event.type == "agent.input_requested":
-            pending.add(key)
+            requests[key] = payload
         else:
-            pending.discard(key)
-    return {run_id for run_id, _ in pending}
+            requests.pop(key, None)
+    return {
+        run_id: next(reversed(requests.values()))
+        for run_id, requests in pending.items()
+        if requests
+    }
+
+
+def _runs_awaiting_input(
+    session: Session, project_id: str | None = None, chat_id: str | None = None
+) -> set[str]:
+    return set(_pending_agent_inputs(session, project_id, chat_id))
 
 
 @dataclass(frozen=True)
@@ -96,7 +124,11 @@ class ActivitySource:
     chat_id: str | None
     state: str
     running: bool
-    attention: bool
+    item: AttentionItem | None
+
+    @property
+    def attention(self) -> bool:
+        return self.item is not None
 
 
 def activity_sources(
@@ -105,7 +137,7 @@ def activity_sources(
     """Shared source of truth for badges and contextual assistance."""
     result: list[ActivitySource] = []
 
-    pending_inputs = _runs_awaiting_input(session, project_id, chat_id)
+    pending_inputs = _pending_agent_inputs(session, project_id, chat_id)
     # Rank before filtering states: a completed/cancelled replacement also
     # supersedes old failures and waiting runs. Running processes still count.
     ranked_runs = (
@@ -113,7 +145,12 @@ def activity_sources(
             Run.id,
             Run.project_id,
             Run.chat_id,
+            Project.name.label("project_name"),
+            Chat.title.label("chat_title"),
             Run.state,
+            Run.current_attempt_id,
+            Run.current_node_id,
+            Run.updated_at,
             Run.waiting_reason_json,
             func.row_number()
             .over(partition_by=Run.chat_id, order_by=(Run.created_at.desc(), Run.id.desc()))
@@ -130,21 +167,51 @@ def activity_sources(
         .subquery()
     )
     for run in session.execute(
-        select(ranked_runs).where(
-            ranked_runs.c.state.in_(RUNNING_STATES | ATTENTION_STATES | {"paused", "stopped"})
-        )
+        select(ranked_runs, StepAttempt.error_code)
+        .outerjoin(StepAttempt, StepAttempt.id == ranked_runs.c.current_attempt_id)
+        .where(ranked_runs.c.state.in_(RUNNING_STATES | ATTENTION_STATES | {"paused", "stopped"}))
     ):
         current = run.chat_id is None or run.recency == 1
-        attention = run.id in pending_inputs or (
+        prompt = pending_inputs.get(run.id)
+        wait = json.loads(run.waiting_reason_json or "null") or {}
+        attention = prompt is not None or (
             current
             and (
-                run.state in ATTENTION_STATES
-                or (
-                    run.state in {"paused", "stopped"}
-                    and bool(json.loads(run.waiting_reason_json or "null"))
-                )
+                run.state in ATTENTION_STATES or (run.state in {"paused", "stopped"} and bool(wait))
             )
         )
+        item = None
+        if attention:
+            reason = wait.get("code") or run.error_code or run.state
+            preview = (wait.get("details") or {}).get("message") or run.current_node_id or ""
+            if prompt is not None:
+                reason = (
+                    "agent_permission" if prompt.get("kind") == "permission" else "agent_question"
+                )
+                questions = prompt.get("questions") or []
+                preview = (
+                    prompt.get("permission")
+                    or (
+                        questions[0].get("question")
+                        if questions and isinstance(questions[0], dict)
+                        else ""
+                    )
+                    or preview
+                )
+            item = AttentionItem(
+                id=run.id,
+                kind="run",
+                project_id=run.project_id,
+                project_name=run.project_name,
+                chat_id=run.chat_id,
+                chat_title=run.chat_title,
+                state=run.state,
+                reason=reason,
+                attempt_id=run.current_attempt_id,
+                question_id=prompt.get("question_id") if prompt else None,
+                preview=str(preview)[:200],
+                updated_at=run.updated_at,
+            )
         result.append(
             ActivitySource(
                 run.id,
@@ -153,7 +220,7 @@ def activity_sources(
                 run.chat_id,
                 run.state,
                 running=run.state in RUNNING_STATES and not attention,
-                attention=attention,
+                item=item,
             )
         )
     ranked_jobs = (
@@ -161,7 +228,12 @@ def activity_sources(
             PlanningJob.id,
             PlanningJob.project_id,
             PlanningJob.chat_id,
+            Project.name.label("project_name"),
+            Chat.title.label("chat_title"),
             PlanningJob.state,
+            PlanningJob.updated_at,
+            func.substr(PlanningJob.task_text, 1, 200).label("preview"),
+            PlanningJob.last_error_json,
             func.row_number()
             .over(
                 partition_by=PlanningJob.chat_id,
@@ -184,6 +256,21 @@ def activity_sources(
             ranked_jobs.c.state.in_(PLANNING_RUNNING_STATES | PLANNING_ATTENTION_STATES)
         )
     ):
+        item = None
+        if job.state in PLANNING_ATTENTION_STATES and (job.chat_id is None or job.recency == 1):
+            error = json.loads(job.last_error_json or "null") or {}
+            item = AttentionItem(
+                id=job.id,
+                kind="planning",
+                project_id=job.project_id,
+                project_name=job.project_name,
+                chat_id=job.chat_id,
+                chat_title=job.chat_title,
+                state=job.state,
+                reason=(error.get("code") or job.state) if job.state == "failed" else job.state,
+                preview=job.preview,
+                updated_at=job.updated_at,
+            )
         result.append(
             ActivitySource(
                 job.id,
@@ -192,11 +279,15 @@ def activity_sources(
                 job.chat_id,
                 job.state,
                 running=job.state in PLANNING_RUNNING_STATES,
-                attention=job.state in PLANNING_ATTENTION_STATES
-                and (job.chat_id is None or job.recency == 1),
+                item=item,
             )
         )
     return [source for source in result if source.running or source.attention]
+
+
+def attention_items(session: Session) -> list[AttentionItem]:
+    items = [source.item for source in activity_sources(session) if source.item is not None]
+    return sorted(items, key=lambda item: (item.updated_at, item.id), reverse=True)
 
 
 def sidebar_activity(session: Session) -> SidebarActivity:

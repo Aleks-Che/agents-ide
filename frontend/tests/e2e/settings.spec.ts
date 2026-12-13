@@ -355,6 +355,58 @@ test('installed harness settings select a native default without creating profil
   ).toHaveCount(3)
 })
 
+test('harness settings distinguish declared and tested capabilities after an explicit probe', async ({
+  page,
+}) => {
+  await pair(page)
+  const harness = await installedHarness(page, 'opencode')
+  let probeCalls = 0
+  await page.route(
+    `**/api/harness_profiles/${harness.id}/capabilities`,
+    async (route) => {
+      if (route.request().method() === 'POST') probeCalls++
+      const checked = probeCalls > 0
+      await route.fulfill({
+        json: {
+          status: checked ? 'ok' : 'untested',
+          transport: 'acp',
+          version: checked ? '2.5.1' : null,
+          tested_at: checked ? new Date().toISOString() : null,
+          protocol_version: checked ? 1 : null,
+          auth_methods: [],
+          capabilities: {
+            initialize: checked ? 'verified' : 'unverified',
+            resume_session: checked ? 'advertised' : 'unverified',
+            permission_requests: 'unverified',
+            write_isolation: 'unverified',
+            image_prompts: 'unverified',
+            model_catalog: 'unverified',
+          },
+          detail: null,
+        },
+      })
+    },
+  )
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click()
+  await page.getByRole('button', { name: 'Агенты', exact: true }).click()
+  await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
+  const capabilities = page.getByRole('region', { name: 'Возможности harness' })
+  const probe = capabilities.getByRole('button', {
+    name: 'Проверить возможности',
+  })
+  await expect(probe).toBeEnabled()
+  expect(probeCalls).toBe(0)
+  await probe.click()
+  await expect(capabilities).toContainText('2.5.1')
+  for (const status of ['Проверено', 'Заявлено', 'Не проверено']) {
+    await expect(capabilities).toContainText(status)
+  }
+  await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
+  await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
+  await expect(capabilities).toContainText('2.5.1')
+  expect(probeCalls).toBe(1)
+})
+
 test('switching harness replaces its model catalog and default', async ({
   page,
 }) => {

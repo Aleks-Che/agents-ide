@@ -234,13 +234,27 @@ test('chat streams stages, sends attempt-scoped replies and controls STOP and ST
   await expect(chatAttention).toBeVisible()
   await expect(activity).toHaveCount(0)
   await page.reload()
-  await page.getByRole('option', { name: new RegExp(project.name) }).click()
-  await progress.getByLabel('Which file should I check?').fill('README.md')
-  await progress
+  await page.getByRole('button', { name: /^Нужен ответ/ }).click()
+  const inboxItem = page
+    .getByRole('region', { name: 'Нужен ответ' })
+    .getByRole('listitem')
+    .filter({ hasText: project.name })
+  await expect(inboxItem).toContainText('Live chat')
+  await inboxItem.getByRole('button', { name: 'Открыть' }).click()
+  const replyDialog = page.getByRole('dialog')
+  await replyDialog.getByLabel('Which file should I check?').fill('README.md')
+  await replyDialog
     .getByRole('button', { name: 'Отправить агенту', exact: true })
     .click()
-  await expect(progress).toContainText('Ожидает передачи агенту')
+  await expect
+    .poll(
+      async () => (await api(page, 'GET', `/runs/${run.id}/commands`)).length,
+    )
+    .toBe(1)
   checkpoint(run.id, 'deliver')
+  await replyDialog.getByRole('button', { name: 'Закрыть экран Run' }).click()
+  await expect(inboxItem).toHaveCount(0)
+  await page.getByRole('option', { name: new RegExp(project.name) }).click()
   await expect(progress.getByText('Агент ожидает ответа')).toHaveCount(0)
   await expect(chatAttention).toHaveCount(0)
   await expect(projectAttention).toHaveCount(0)

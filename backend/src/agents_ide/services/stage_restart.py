@@ -123,6 +123,7 @@ def prepare_restart(session: Session, run: Run, command: RunCommand) -> tuple[st
     if set(payload) not in (
         {"node_id", "execution_id"},
         {"node_id", "execution_id", "configuration_repair"},
+        {"node_id", "execution_id", "review_revision"},
     ):
         raise AppError("stage_restart_invalid", "Укажите этап и его попытку выполнения", 422)
     execution_id = payload["execution_id"]
@@ -189,6 +190,20 @@ def prepare_restart(session: Session, run: Run, command: RunCommand) -> tuple[st
         run.runtime_json = to_json(runtime)
     job = session.scalar(select(QueueJob).where(QueueJob.run_id == run.id))
     can_apply = (job is None or job.claimed_by is None) and stored_processes_stopped(session, run)
+    if "review_revision" in payload and (
+        run.state not in STOPPED_STATES
+        or not can_apply
+        or nodes[execution.node_id]["type"] != "AgentTask"
+        or (configuration or effective_snapshot(run))["dependencies"]["nodes"][
+            execution.node_id
+        ].get("role")
+        == "verifier"
+    ):
+        raise AppError(
+            "review_target_unavailable",
+            "Выберите посещённый этап агента для исправления и дождитесь остановки запуска.",
+            409,
+        )
     if nodes[execution.node_id]["type"] == "GitCommit" and not can_apply:
         # Do not defer this check: a still-active operation could save an intent
         # between accepting the restart and the worker applying it.
@@ -233,6 +248,18 @@ def apply_restart(session: Session, run: Run, payload: dict[str, Any], command_i
     execution = session.get(StepExecution, payload["execution_id"])
     assert execution is not None
     runtime = json.loads(run.runtime_json)
+    runtime.pop("stage_review_feedback", None)
+    if "review_revision" in payload:
+        from agents_ide.engine.visits import next_visit_index
+        from agents_ide.services.run_review import submit_draft
+
+        notes = submit_draft(session, run, payload["review_revision"], command_id, execution)
+        runtime["stage_review_feedback"] = {
+            "node_id": execution.node_id,
+            "visit_index": next_visit_index(session, run.id, execution.node_id),
+            "cycle_id": execution.cycle_id,
+            "notes": notes,
+        }
     pending = runtime.pop("pending_stage_configuration", {})
     if pending.get("command_id") == command_id:
         configuration = pending["configuration"]

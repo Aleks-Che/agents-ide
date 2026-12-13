@@ -1,0 +1,44 @@
+.workspace-review,
+.review-editor {
+  display: grid;
+  gap: 0.6rem;
+}
+.workspace-review > button,
+.review-editor > button {
+  justify-self: start;
+}
+.workspace-review label {
+  display: grid;
+  gap: 0.3rem;
+}
+.review-lines {
+  max-height: 18rem;
+  overflow: auto;
+}
+.review-line {
+  display: flex;
+  width: 100%;
+  gap: 0.6rem;
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+}
+.review-line > span {
+  min-width: 3rem;
+  text-align: right;
+  opacity: 0.7;
+}
+.review-line code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review-line.added {
+  border-left: 3px solid #559576;
+}
+.review-line.removed {
+  border-left: 3px solid #bc7266;
+}
+.review-line[aria-pressed='true'] {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}

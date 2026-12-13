@@ -218,6 +218,7 @@ class HarnessProfile(Base):
     harness_kind: Mapped[str] = mapped_column(String(32))
     executable_path: Mapped[str | None] = mapped_column(String(512))
     settings_json: Mapped[str] = mapped_column(Text, default="{}")
+    capability_report_json: Mapped[str | None] = mapped_column(Text)
     archived_at: Mapped[float | None] = mapped_column(Float)
     catalog_models_json: Mapped[str] = mapped_column(Text, default="[]")
     catalog_metadata_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
@@ -382,6 +383,15 @@ class RunEvent(Base):
     command_id: Mapped[str | None] = mapped_column(String(64))
     worker_generation: Mapped[int] = mapped_column(Integer, default=0)
     payload_json: Mapped[str] = mapped_column(Text, default="{}")
+
+
+class RunReviewDraft(Base):
+    __tablename__ = "run_review_drafts"
+
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    notes_json: Mapped[str] = mapped_column(Text)
+    submitted_command: Mapped[str | None] = mapped_column(String(64))
 
 
 class ArtifactManifest(Base):

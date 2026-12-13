@@ -8,6 +8,10 @@ for (const mode of ['manual', 'assistant'] as const) {
   test(`AI assistance accepts HEAD before AgentTask and keeps local work (${mode})`, async ({
     page,
   }) => {
+    // Exercise local diagnostics even when other scenarios have registered models.
+    await page.route('**/api/assistance/models', (route) =>
+      route.fulfill({ json: [] }),
+    )
     await pair(page)
     const root = workspace()
     mkdirSync(path.join(root, 'src/__pycache__'), { recursive: true })

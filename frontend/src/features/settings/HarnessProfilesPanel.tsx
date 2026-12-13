@@ -12,6 +12,7 @@ import {
   type HarnessProfile,
 } from '../../api/settings'
 import { EditorError } from './EditorError'
+import { HarnessCapabilitiesPanel } from './HarnessCapabilitiesPanel'
 import { defaultHarnessModel, useInstalledHarnesses } from './harness_queries'
 
 export function HarnessProfilesPanel() {
@@ -229,6 +230,7 @@ function HarnessSettingsForm({
           readOnly
           value={profile.executable_path ?? ''}
         />
+        <HarnessCapabilitiesPanel harnessId={profile.id} disabled={busy} />
         <label htmlFor="harness-default-model">Модель по умолчанию</label>
         <select
           id="harness-default-model"

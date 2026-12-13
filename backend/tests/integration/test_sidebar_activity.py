@@ -18,6 +18,12 @@ def activity(client):
     return response.json()
 
 
+def inbox(client):
+    response = client.get("/api/sidebar/attention")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 def make_chat_run(authenticated, tmp_path, *, suffix="run"):
     client, headers = authenticated
     project = _project(client, headers, tmp_path, suffix)
@@ -290,9 +296,98 @@ def test_new_planning_job_supersedes_old_errors(authenticated, tmp_path):
                 )
             )
     assert activity(client)["chats"][run["chat_id"]] == ATTENTION
+    [item] = inbox(client)
+    assert (item["kind"], item["id"], item["reason"], item["preview"]) == (
+        "planning",
+        latest_id,
+        "ready_for_confirmation",
+        "Plan",
+    )
     for state, expected in [("drafting", RUNNING), ("confirmed", None), ("cancelled", None)]:
         with factory.begin() as session:
             session.get(PlanningJob, latest_id).state = state
         result = activity(client)
         assert result["projects"].get(run["project_id"]) == expected, state
         assert result["chats"].get(run["chat_id"]) == expected, state
+        assert inbox(client) == []
+
+
+def test_inbox_tracks_actual_question_attempt_and_project_only_items(authenticated, tmp_path):
+    client, headers = authenticated
+    run, factory = make_chat_run(authenticated, tmp_path)
+    detached = _start_run(
+        client, headers, project_id=run["project_id"], binding_id=run["binding_id"], chat_id=None
+    )
+    job_id = new_id()
+    with factory.begin() as session:
+        row = session.get(Run, run["id"])
+        row.state, row.current_attempt_id = "running", "first"
+        append_event(
+            session,
+            row.id,
+            "agent.input_requested",
+            {
+                "question_id": "q1",
+                "questions": [{"question": "Продолжить?"}],
+            },
+            attempt_id="first",
+        )
+        append_event(
+            session,
+            row.id,
+            "agent.input_requested",
+            {
+                "kind": "permission",
+                "question_id": "permission:p1",
+                "permission": "read",
+            },
+            attempt_id="first",
+        )
+        other = session.get(Run, detached["id"])
+        other.state, other.waiting_reason_json = (
+            "waiting_input",
+            to_json({"code": "limit_exceeded"}),
+        )
+        session.add(
+            PlanningJob(
+                id=job_id,
+                project_id=run["project_id"],
+                chat_id=None,
+                state="needs_answers",
+                idempotency_key=new_id(),
+                task_text="Новый план",
+                n_participants_requested=1,
+            )
+        )
+    items = {item["id"]: item for item in inbox(client)}
+    assert set(items) == {run["id"], detached["id"], job_id}
+    live = items[run["id"]]
+    assert live["chat_id"] == run["chat_id"] and live["chat_title"] == "Run chat"
+    assert live["project_name"] and live["project_id"] == run["project_id"]
+    assert (live["attempt_id"], live["question_id"], live["reason"]) == (
+        "first",
+        "permission:p1",
+        "agent_permission",
+    )
+    assert items[detached["id"]]["reason"] == "limit_exceeded"
+    assert items[job_id]["reason"] == "needs_answers"
+    assert items[detached["id"]]["chat_id"] is None and items[job_id]["chat_title"] is None
+    with factory.begin() as session:
+        append_event(
+            session,
+            run["id"],
+            "agent.input_closed",
+            {"question_id": "permission:p1"},
+            attempt_id="first",
+        )
+    live = next(item for item in inbox(client) if item["id"] == run["id"])
+    assert (live["reason"], live["question_id"], live["preview"]) == (
+        "agent_question",
+        "q1",
+        "Продолжить?",
+    )
+    with factory.begin() as session:
+        session.get(Run, run["id"]).current_attempt_id = "second"
+        session.get(Run, detached["id"]).state = "completed"
+        session.get(PlanningJob, job_id).state = "confirmed"
+    assert inbox(client) == []

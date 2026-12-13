@@ -23,8 +23,10 @@ import {
 import { GroupSummarySection } from './GroupSummarySection'
 import { RunTimeline } from './RunTimeline'
 import { RunWorkspace } from './RunWorkspace'
+import { WorkspaceReviewPanel } from './WorkspaceReviewPanel'
 import { LoopProgress } from './LoopProgress'
 import { ArtifactDetail } from './ArtifactDetail'
+import { AgentReply } from './AgentReply'
 import { GitChangesResolution } from './GitChangesResolution'
 import { duration, stateDescriptions, waitingDescriptions } from './observation'
 const RunGraph = lazy(() => import('./RunGraph'))
@@ -33,10 +35,12 @@ export function RunScreen({
   runId,
   onClose,
   initialResolution = false,
+  initialInput,
 }: {
   runId: string
   onClose: () => void
   initialResolution?: boolean
+  initialInput?: { attemptId: string; questionId: string }
 }) {
   const csrf = useCsrfToken()
   const client = useQueryClient()
@@ -121,6 +125,11 @@ export function RunScreen({
       ? snapshot.data.run
       : run.data
   const observation = snapshot.data?.observation
+  const inputNode = observation?.nodes?.find(
+    (node) =>
+      node.id === observation.current_node_id && node.status === 'running',
+  )
+  const requestedInput = inputNode?.input_request
   const observedNode = observation?.nodes?.find(
     (node) => node.id === (nodeId || observation.current_node_id),
   )
@@ -151,6 +160,26 @@ export function RunScreen({
           </button>
         </header>
         <RunWorkspace run={data} />
+        {initialInput && snapshot.isFetchedAfterMount && !snapshot.error ? (
+          snapshot.data?.run.state === 'running' &&
+          inputNode?.attempt_id === initialInput.attemptId &&
+          requestedInput?.question_id === initialInput.questionId ? (
+            <section aria-label="Запрос текущей попытки">
+              <h4>{inputNode.label}</h4>
+              <AgentReply
+                key={`${inputNode.attempt_id}:${initialInput.questionId}`}
+                runId={runId}
+                run={snapshot.data.run}
+                node={inputNode}
+                question={{ payload: requestedInput }}
+              />
+            </section>
+          ) : (
+            <p role="status">
+              Этот запрос уже закрыт или текущая попытка изменилась.
+            </p>
+          )
+        ) : null}
         {[run, plan, artifacts, diagnostics, journal, snapshot].map(
           (query, index) =>
             query.error ? (
@@ -316,6 +345,13 @@ export function RunScreen({
                 </div>
               ) : null}
             </section>
+            {!data.simulated && (
+              <WorkspaceReviewPanel
+                run={data}
+                busy={command.isPending || uncertain}
+                onSubmit={(payload) => send('restart_stage', payload)}
+              />
+            )}
             {resolutionOpen ? (
               <ResolutionForm
                 key={waiting?.code ?? 'resolution'}

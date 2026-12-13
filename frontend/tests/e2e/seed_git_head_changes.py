@@ -44,6 +44,7 @@ with Session(engine) as session:
         }
     )
     runtime = json.loads(run.runtime_json)
+    runtime["next_node_id"] = run.current_node_id
     runtime["git"] = {
         "baseline": baseline.to_dict(),
         "head": baseline.head_sha,

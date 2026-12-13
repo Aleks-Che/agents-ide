@@ -248,7 +248,9 @@ test('two observers share controls; all pages close while the independent Runner
   )
   await expect(reopened.locator('.observed-detail')).toContainText('попыток 1')
   await reopened.getByLabel('Фильтр событий').selectOption('messages')
-  await expect(reopened.locator('.timeline-rows li')).toHaveCount(2)
+  const messages = reopened.getByLabel('Лента событий')
+  await expect(messages).toContainText('first')
+  await expect(messages).toContainText('second')
   const state = await api(reopened, 'GET', `/runs/${run.id}/snapshot`)
   expect(
     state.observation.nodes.every(

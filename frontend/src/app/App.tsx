@@ -17,6 +17,7 @@ import {
 } from '../features/settings/SettingsView'
 import { LibraryView } from '../features/bindings/LibraryView'
 import { RunsView } from '../features/runs/RunsView'
+import { AttentionInbox } from '../features/runs/AttentionInbox'
 import { getSidebarActivity } from '../api/activity'
 import type { AssistanceTarget } from '../api/assistance'
 import { AssistanceProvider } from '../features/assistance/AssistanceProvider'
@@ -322,21 +323,23 @@ function SignedInShell({
     chats.data?.[0] ??
     null
   const assistanceTarget: AssistanceTarget =
-    view === 'settings'
-      ? { zone: 'settings' }
-      : view === 'library'
-        ? { zone: 'templates' }
-        : selectedProject
-          ? view === 'runs'
-            ? { zone: 'runs', project_id: selectedProject.id }
-            : selectedChat
-              ? {
-                  zone: 'chat',
-                  project_id: selectedProject.id,
-                  chat_id: selectedChat.id,
-                }
-              : { zone: 'project', project_id: selectedProject.id }
-          : { zone: 'application' }
+    view === 'attention'
+      ? { zone: 'application' }
+      : view === 'settings'
+        ? { zone: 'settings' }
+        : view === 'library'
+          ? { zone: 'templates' }
+          : selectedProject
+            ? view === 'runs'
+              ? { zone: 'runs', project_id: selectedProject.id }
+              : selectedChat
+                ? {
+                    zone: 'chat',
+                    project_id: selectedProject.id,
+                    chat_id: selectedChat.id,
+                  }
+                : { zone: 'project', project_id: selectedProject.id }
+            : { zone: 'application' }
 
   return (
     <AssistanceProvider
@@ -381,6 +384,14 @@ function SignedInShell({
           <nav className="sidebar-nav" aria-label="Разделы">
             <button
               type="button"
+              className={`quiet nav-button${view === 'attention' ? ' selected' : ''}`}
+              aria-pressed={view === 'attention'}
+              onClick={() => setView('attention')}
+            >
+              Нужен ответ
+            </button>
+            <button
+              type="button"
               className={`quiet nav-button${view === 'chats' ? ' selected' : ''}`}
               aria-pressed={view === 'chats'}
               onClick={() => setView('chats')}
@@ -423,10 +434,7 @@ function SignedInShell({
             <span className="dot" /> Локальная среда
           </div>
         </aside>
-        <aside
-          className="subpanel"
-          hidden={view === 'settings' || view === 'library' || view === 'runs'}
-        >
+        <aside className="subpanel" hidden={view !== 'chats'}>
           <ChatsPanel
             activity={activity.data?.chats}
             key={selectedProject?.id ?? ''}
@@ -438,17 +446,19 @@ function SignedInShell({
         <div className="workspace">
           <header>
             <span>
-              {view === 'settings'
-                ? 'Настройки'
-                : view === 'library'
-                  ? 'Шаблоны'
-                  : view === 'runs'
-                    ? selectedProject
-                      ? `Запуски · ${selectedProject.name}`
-                      : 'Запуски'
-                    : selectedProject
-                      ? selectedProject.name
-                      : 'Обзор'}
+              {view === 'attention'
+                ? 'Нужен ответ'
+                : view === 'settings'
+                  ? 'Настройки'
+                  : view === 'library'
+                    ? 'Шаблоны'
+                    : view === 'runs'
+                      ? selectedProject
+                        ? `Запуски · ${selectedProject.name}`
+                        : 'Запуски'
+                      : selectedProject
+                        ? selectedProject.name
+                        : 'Обзор'}
               {view === 'chats' && selectedChat ? (
                 <>
                   <span className="slash">/</span>
@@ -497,7 +507,9 @@ function SignedInShell({
                 </button>
               </p>
             ) : null}
-            {view === 'settings' ? (
+            {view === 'attention' ? (
+              <AttentionInbox />
+            ) : view === 'settings' ? (
               <SettingsView
                 section={settingsSection}
                 onSectionChange={setSettingsSection}
@@ -570,7 +582,7 @@ function SignedInShell({
   )
 }
 
-type MainView = 'chats' | 'library' | 'runs' | 'settings'
+type MainView = 'chats' | 'library' | 'runs' | 'settings' | 'attention'
 
 interface WelcomePaneProps {
   system: SystemStatus | undefined

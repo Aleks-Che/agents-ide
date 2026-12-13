@@ -513,6 +513,17 @@ class HarnessProbe(ApiOutput):
     tested_at: datetime
 
 
+class HarnessCapabilityReport(ApiOutput):
+    status: Literal["untested", "ok", "failed", "stale"]
+    transport: Literal["acp", "codex_app_server"]
+    version: str | None = None
+    tested_at: datetime | None = None
+    protocol_version: int | None = None
+    auth_methods: list[str] = Field(default_factory=list)
+    capabilities: dict[str, Literal["verified", "advertised", "unverified"]]
+    detail: str | None = None
+
+
 def _reject_credentials(value: Any) -> None:
     if isinstance(value, dict):
         for key, item in value.items():

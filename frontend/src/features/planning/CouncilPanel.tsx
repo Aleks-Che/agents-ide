@@ -296,7 +296,7 @@ export function CouncilReviewer({
 }: {
   job: PlanningJobView
   onClose: () => void
-  onUse: (source: PlanningSource) => void
+  onUse?: (source: PlanningSource) => void
 }) {
   const revision = job.revisions?.at(-1)
   return (
@@ -316,7 +316,7 @@ function ReviewForm({
 }: {
   job: PlanningJobView
   onClose: () => void
-  onUse: (source: PlanningSource) => void
+  onUse?: (source: PlanningSource) => void
 }) {
   const csrf = useCsrfToken()
   const client = useQueryClient()
@@ -640,7 +640,9 @@ function ReviewForm({
                 ) : null}
               </fieldset>
             ) : null}
-            {job.state === 'confirmed' && revision.confirmation_hash ? (
+            {onUse &&
+            job.state === 'confirmed' &&
+            revision.confirmation_hash ? (
               <button
                 onClick={() =>
                   onUse({

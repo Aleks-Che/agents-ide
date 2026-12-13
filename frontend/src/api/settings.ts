@@ -4,6 +4,7 @@ import type { ApiSchemas } from './generated'
 export type HarnessProfile = ApiSchemas['HarnessProfile']
 export type HarnessProfileCatalog = ApiSchemas['HarnessProfileCatalog']
 export type HarnessProbe = ApiSchemas['HarnessProbe']
+export type HarnessCapabilityReport = ApiSchemas['HarnessCapabilityReport']
 
 export interface HarnessQuery {
   includeArchived?: boolean
@@ -77,6 +78,21 @@ export const harnessApi = {
   probe(id: string, csrf: string): Promise<HarnessProbe> {
     return request<HarnessProbe>(
       `/harness_profiles/${id}/test`,
+      { method: 'POST' },
+      csrf,
+    )
+  },
+  capabilities(id: string): Promise<HarnessCapabilityReport> {
+    return request<HarnessCapabilityReport>(
+      `/harness_profiles/${id}/capabilities`,
+    )
+  },
+  probeCapabilities(
+    id: string,
+    csrf: string,
+  ): Promise<HarnessCapabilityReport> {
+    return request<HarnessCapabilityReport>(
+      `/harness_profiles/${id}/capabilities`,
       { method: 'POST' },
       csrf,
     )
