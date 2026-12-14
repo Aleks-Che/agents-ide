@@ -1643,6 +1643,53 @@
         "title": "ConfigurationRepairSelection",
         "type": "object"
       },
+      "CreateNativeSessionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "cwd": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Cwd",
+            "type": "string"
+          },
+          "parent_session_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Session Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "title": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cwd",
+          "title"
+        ],
+        "title": "CreateNativeSessionRequest",
+        "type": "object"
+      },
       "DiagnosticCase": {
         "additionalProperties": false,
         "properties": {
@@ -2814,6 +2861,17 @@
             "title": "Status",
             "type": "string"
           },
+          "store_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Id"
+          },
           "tested_at": {
             "anyOf": [
               {
@@ -2825,6 +2883,37 @@
               }
             ],
             "title": "Tested At"
+          },
+          "transfer_capabilities": {
+            "additionalProperties": {
+              "enum": [
+                "verified",
+                "advertised",
+                "unsupported",
+                "unverified"
+              ],
+              "type": "string"
+            },
+            "title": "Transfer Capabilities",
+            "type": "object"
+          },
+          "transfer_notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Transfer Notes",
+            "type": "array"
+          },
+          "transfer_verified_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transfer Verified At"
           },
           "transport": {
             "enum": [
@@ -3436,6 +3525,34 @@
           "min_retained_sequence"
         ],
         "title": "HistoryPage",
+        "type": "object"
+      },
+      "InspectWorkspaceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "source_path": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Path"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "InspectWorkspaceRequest",
         "type": "object"
       },
       "Message": {
@@ -4173,6 +4290,535 @@
           "days"
         ],
         "title": "ModelSchedule",
+        "type": "object"
+      },
+      "NativeMessageItem": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/NativeMessagePart"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "role": {
+            "default": "note",
+            "enum": [
+              "user",
+              "assistant",
+              "system",
+              "note"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ordinal"
+        ],
+        "title": "NativeMessageItem",
+        "type": "object"
+      },
+      "NativeMessagePage": {
+        "additionalProperties": false,
+        "properties": {
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NativeMessageItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "profile_id": {
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provenance"
+          },
+          "saved_history_messages": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/NativeMessageItem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved History Messages"
+          },
+          "saved_history_snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved History Snapshot Id"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "profile_id",
+          "store_id",
+          "source_kind"
+        ],
+        "title": "NativeMessagePage",
+        "type": "object"
+      },
+      "NativeMessagePart": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "default": true,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "byte_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Byte Size"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "mime_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime Type"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "tool_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Name"
+          },
+          "type": {
+            "default": "text",
+            "enum": [
+              "text",
+              "code",
+              "attachment",
+              "tool_excerpt"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "title": "NativeMessagePart",
+        "type": "object"
+      },
+      "NativeSessionItem": {
+        "additionalProperties": false,
+        "properties": {
+          "archived": {
+            "default": false,
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cwd"
+          },
+          "external_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Project Id"
+          },
+          "external_session_id": {
+            "title": "External Session Id",
+            "type": "string"
+          },
+          "message_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Count"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "parent_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Session Id"
+          },
+          "profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Id"
+          },
+          "profile_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Name"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provenance"
+          },
+          "session_kind": {
+            "default": "main",
+            "enum": [
+              "main",
+              "branch",
+              "service"
+            ],
+            "title": "Session Kind",
+            "type": "string"
+          },
+          "source_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "external_session_id",
+          "title",
+          "source_kind",
+          "store_id"
+        ],
+        "title": "NativeSessionItem",
+        "type": "object"
+      },
+      "NativeSessionPage": {
+        "additionalProperties": false,
+        "properties": {
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NativeSessionItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "warnings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "title": "NativeSessionPage",
+        "type": "object"
+      },
+      "NativeTurnRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "assistant_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Text"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "number"
+          },
+          "events": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "profile_id": {
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "number"
+          }
+        },
+        "required": [
+          "turn_id",
+          "profile_id",
+          "store_id",
+          "source_kind",
+          "session_id",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "NativeTurnRecord",
         "type": "object"
       },
       "NodeSelection": {
@@ -6790,6 +7436,140 @@
         "title": "PresetCopyRequest",
         "type": "object"
       },
+      "ProfileProjectItem": {
+        "additionalProperties": false,
+        "properties": {
+          "binding_id": {
+            "title": "Binding Id",
+            "type": "string"
+          },
+          "binding_status": {
+            "default": "active",
+            "enum": [
+              "active",
+              "ide_only_until_first_message",
+              "hidden"
+            ],
+            "title": "Binding Status",
+            "type": "string"
+          },
+          "canonical_path": {
+            "title": "Canonical Path",
+            "type": "string"
+          },
+          "external_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Project Id"
+          },
+          "local_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Project Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Id"
+          },
+          "profile_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Name"
+          },
+          "roots": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roots",
+            "type": "array"
+          },
+          "source_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "string"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceInspection"
+          }
+        },
+        "required": [
+          "binding_id",
+          "source_kind",
+          "store_id",
+          "name",
+          "canonical_path",
+          "workspace"
+        ],
+        "title": "ProfileProjectItem",
+        "type": "object"
+      },
+      "ProfileProjectPage": {
+        "additionalProperties": false,
+        "properties": {
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileProjectItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "title": "ProfileProjectPage",
+        "type": "object"
+      },
       "Project": {
         "additionalProperties": false,
         "properties": {
@@ -8142,6 +8922,124 @@
         "title": "SaveReviewDraft",
         "type": "object"
       },
+      "SavedSnapshotResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "byte_size": {
+            "title": "Byte Size",
+            "type": "integer"
+          },
+          "content_sha256": {
+            "title": "Content Sha256",
+            "type": "string"
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
+          "external_session_id": {
+            "title": "External Session Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "retention_kind": {
+            "title": "Retention Kind",
+            "type": "string"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "source_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "string"
+          },
+          "transcript": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TranscriptV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "store_id",
+          "source_kind",
+          "external_session_id",
+          "schema_version",
+          "content_sha256",
+          "byte_size",
+          "retention_kind"
+        ],
+        "title": "SavedSnapshotResponse",
+        "type": "object"
+      },
+      "SecretFinding": {
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "finding_id": {
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "masked_preview": {
+            "title": "Masked Preview",
+            "type": "string"
+          },
+          "message_ordinal": {
+            "title": "Message Ordinal",
+            "type": "integer"
+          },
+          "part_index": {
+            "title": "Part Index",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "finding_id",
+          "message_ordinal",
+          "part_index",
+          "start",
+          "end",
+          "kind",
+          "masked_preview"
+        ],
+        "title": "SecretFinding",
+        "type": "object"
+      },
       "SelectionSummary": {
         "properties": {
           "group_changes_apply_only_to_new_runs": {
@@ -8175,6 +9073,34 @@
           }
         },
         "title": "SelectionSummary",
+        "type": "object"
+      },
+      "SendNativeTurnRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "text": {
+            "maxLength": 200000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "SendNativeTurnRequest",
         "type": "object"
       },
       "SettingsOverrides": {
@@ -8404,6 +9330,35 @@
         "title": "SingleAgentSpec",
         "type": "object"
       },
+      "SnapshotDeleteResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "blob_deleted": {
+            "default": false,
+            "title": "Blob Deleted",
+            "type": "boolean"
+          },
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "deleted_at": {
+            "title": "Deleted At",
+            "type": "number"
+          },
+          "snapshot_id": {
+            "title": "Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "deleted",
+          "deleted_at"
+        ],
+        "title": "SnapshotDeleteResponse",
+        "type": "object"
+      },
       "SuggestionsRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8508,6 +9463,2260 @@
           "message"
         ],
         "title": "TemplateAssistantRequest",
+        "type": "object"
+      },
+      "TranscriptExcluded": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "count",
+          "description"
+        ],
+        "title": "TranscriptExcluded",
+        "type": "object"
+      },
+      "TranscriptLoss": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "count": {
+            "default": 1,
+            "title": "Count",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "message_ordinal": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Ordinal"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "warning",
+              "blocking"
+            ],
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "message"
+        ],
+        "title": "TranscriptLoss",
+        "type": "object"
+      },
+      "TranscriptMessage": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/TranscriptPart"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant",
+              "system",
+              "note"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ordinal",
+          "role"
+        ],
+        "title": "TranscriptMessage",
+        "type": "object"
+      },
+      "TranscriptPart": {
+        "properties": {
+          "available": {
+            "default": true,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "byte_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Byte Size"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "mime_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime Type"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "tool_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Name"
+          },
+          "type": {
+            "enum": [
+              "text",
+              "code",
+              "attachment",
+              "tool_excerpt"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "TranscriptPart",
+        "type": "object"
+      },
+      "TranscriptRedaction": {
+        "properties": {
+          "end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "finding_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finding Id"
+          },
+          "message_ordinal": {
+            "title": "Message Ordinal",
+            "type": "integer"
+          },
+          "part_index": {
+            "title": "Part Index",
+            "type": "integer"
+          },
+          "replacement_text": {
+            "default": "[REDACTED]",
+            "title": "Replacement Text",
+            "type": "string"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          }
+        },
+        "required": [
+          "message_ordinal",
+          "part_index"
+        ],
+        "title": "TranscriptRedaction",
+        "type": "object"
+      },
+      "TranscriptV1": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cwd"
+          },
+          "excluded": {
+            "items": {
+              "$ref": "#/components/schemas/TranscriptExcluded"
+            },
+            "title": "Excluded",
+            "type": "array"
+          },
+          "external_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Project Id"
+          },
+          "external_session_id": {
+            "title": "External Session Id",
+            "type": "string"
+          },
+          "fingerprint_sha256": {
+            "default": "",
+            "title": "Fingerprint Sha256",
+            "type": "string"
+          },
+          "losses": {
+            "items": {
+              "$ref": "#/components/schemas/TranscriptLoss"
+            },
+            "title": "Losses",
+            "type": "array"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/TranscriptMessage"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "parent_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Session Id"
+          },
+          "schema_version": {
+            "const": "TranscriptV1",
+            "default": "TranscriptV1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "session_kind": {
+            "default": "main",
+            "enum": [
+              "main",
+              "branch",
+              "service"
+            ],
+            "title": "Session Kind",
+            "type": "string"
+          },
+          "source_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Profile Id"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "source_kind",
+          "store_id",
+          "external_session_id",
+          "title"
+        ],
+        "title": "TranscriptV1",
+        "type": "object"
+      },
+      "TransferActionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "cancel",
+              "reconcile",
+              "retry_failed",
+              "send_draft",
+              "confirm_archive",
+              "restore_originals"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "draft_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Text"
+          },
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          }
+        },
+        "required": [
+          "action",
+          "expected_version"
+        ],
+        "title": "TransferActionRequest",
+        "type": "object"
+      },
+      "TransferActivityInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "has_open_approval": {
+            "default": false,
+            "title": "Has Open Approval",
+            "type": "boolean"
+          },
+          "known": {
+            "default": true,
+            "title": "Known",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "active"
+        ],
+        "title": "TransferActivityInfo",
+        "type": "object"
+      },
+      "TransferConflictInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "existing_session_id": {
+            "title": "Existing Session Id",
+            "type": "string"
+          },
+          "existing_title": {
+            "title": "Existing Title",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "duplicate_title",
+              "previous_transfer"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "previous_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Job Id"
+          },
+          "suggested_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Title"
+          }
+        },
+        "required": [
+          "kind",
+          "existing_session_id",
+          "existing_title",
+          "message"
+        ],
+        "title": "TransferConflictInfo",
+        "type": "object"
+      },
+      "TransferCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm_empty_binding_only": {
+            "default": false,
+            "title": "Confirm Empty Binding Only",
+            "type": "boolean"
+          },
+          "conflict_resolutions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "enum": [
+                    "suffix",
+                    "open_existing",
+                    "skip",
+                    "new_copy"
+                  ],
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict Resolutions"
+          },
+          "idempotency_key": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "full_import",
+              "context_handoff",
+              "first_message_draft"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "preview_checksum": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Preview Checksum",
+            "type": "string"
+          },
+          "preview_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Preview Id",
+            "type": "string"
+          },
+          "root_mappings": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Mappings"
+          }
+        },
+        "required": [
+          "preview_id",
+          "preview_checksum",
+          "idempotency_key",
+          "mode"
+        ],
+        "title": "TransferCreateRequest",
+        "type": "object"
+      },
+      "TransferItemDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "archive_block_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archive Block Reason"
+          },
+          "archive_state": {
+            "title": "Archive State",
+            "type": "string"
+          },
+          "archived_children": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Archived Children",
+            "type": "array"
+          },
+          "attempt_count": {
+            "title": "Attempt Count",
+            "type": "integer"
+          },
+          "child_session_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Child Session Ids",
+            "type": "array"
+          },
+          "conflict_resolution": {
+            "enum": [
+              "suffix",
+              "open_existing",
+              "skip",
+              "new_copy"
+            ],
+            "title": "Conflict Resolution",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "number"
+          },
+          "draft_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Text"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "losses": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Losses",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "full_import",
+              "context_handoff",
+              "first_message_draft"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "open_target": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Target"
+          },
+          "operation_marker": {
+            "title": "Operation Marker",
+            "type": "string"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id"
+          },
+          "source_cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Cwd"
+          },
+          "source_fingerprint": {
+            "title": "Source Fingerprint",
+            "type": "string"
+          },
+          "source_session_id": {
+            "title": "Source Session Id",
+            "type": "string"
+          },
+          "source_title": {
+            "title": "Source Title",
+            "type": "string"
+          },
+          "source_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Version"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "target_cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Cwd"
+          },
+          "target_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Target Kind",
+            "type": "string"
+          },
+          "target_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Profile Id"
+          },
+          "target_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Session Id"
+          },
+          "target_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Title"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "number"
+          },
+          "verification": {
+            "additionalProperties": true,
+            "title": "Verification",
+            "type": "object"
+          },
+          "verification_state": {
+            "title": "Verification State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ordinal",
+          "source_session_id",
+          "source_title",
+          "source_fingerprint",
+          "operation_marker",
+          "mode",
+          "conflict_resolution",
+          "target_kind",
+          "state",
+          "verification_state",
+          "archive_state",
+          "attempt_count",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "TransferItemDetail",
+        "type": "object"
+      },
+      "TransferJobDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "archive_confirmed_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archive Confirmed At"
+          },
+          "archived_items": {
+            "default": 0,
+            "title": "Archived Items",
+            "type": "integer"
+          },
+          "cancel_requested": {
+            "default": false,
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "number"
+          },
+          "draft_ready_items": {
+            "default": 0,
+            "title": "Draft Ready Items",
+            "type": "integer"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "failed_items": {
+            "default": 0,
+            "title": "Failed Items",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TransferItemDetail"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "full_import",
+              "context_handoff",
+              "first_message_draft"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "operation": {
+            "enum": [
+              "copy_chat",
+              "copy_chats",
+              "copy_project",
+              "move_chat",
+              "move_chats",
+              "move_project",
+              "continue_in"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "preview_checksum": {
+            "title": "Preview Checksum",
+            "type": "string"
+          },
+          "preview_id": {
+            "title": "Preview Id",
+            "type": "string"
+          },
+          "reconciliation_items": {
+            "default": 0,
+            "title": "Reconciliation Items",
+            "type": "integer"
+          },
+          "source_binding_hidden": {
+            "default": false,
+            "title": "Source Binding Hidden",
+            "type": "boolean"
+          },
+          "source_binding_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Binding Id"
+          },
+          "source_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Profile Id"
+          },
+          "source_store_id": {
+            "title": "Source Store Id",
+            "type": "string"
+          },
+          "source_workspace_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Workspace Path"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "state_version": {
+            "title": "State Version",
+            "type": "integer"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "title": "Summary",
+            "type": "object"
+          },
+          "target_binding_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Binding Id"
+          },
+          "target_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Target Kind",
+            "type": "string"
+          },
+          "target_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Profile Id"
+          },
+          "target_project_created": {
+            "default": false,
+            "title": "Target Project Created",
+            "type": "boolean"
+          },
+          "target_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Project Id"
+          },
+          "target_store_id": {
+            "title": "Target Store Id",
+            "type": "string"
+          },
+          "target_workspace_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Workspace Path"
+          },
+          "total_items": {
+            "default": 0,
+            "title": "Total Items",
+            "type": "integer"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "number"
+          },
+          "verified_items": {
+            "default": 0,
+            "title": "Verified Items",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "operation",
+          "mode",
+          "state",
+          "state_version",
+          "source_kind",
+          "source_store_id",
+          "target_kind",
+          "target_store_id",
+          "created_at",
+          "updated_at",
+          "preview_id",
+          "preview_checksum",
+          "idempotency_key"
+        ],
+        "title": "TransferJobDetail",
+        "type": "object"
+      },
+      "TransferJobSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "archived_items": {
+            "default": 0,
+            "title": "Archived Items",
+            "type": "integer"
+          },
+          "cancel_requested": {
+            "default": false,
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "number"
+          },
+          "draft_ready_items": {
+            "default": 0,
+            "title": "Draft Ready Items",
+            "type": "integer"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "failed_items": {
+            "default": 0,
+            "title": "Failed Items",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "full_import",
+              "context_handoff",
+              "first_message_draft"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "operation": {
+            "enum": [
+              "copy_chat",
+              "copy_chats",
+              "copy_project",
+              "move_chat",
+              "move_chats",
+              "move_project",
+              "continue_in"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "reconciliation_items": {
+            "default": 0,
+            "title": "Reconciliation Items",
+            "type": "integer"
+          },
+          "source_binding_hidden": {
+            "default": false,
+            "title": "Source Binding Hidden",
+            "type": "boolean"
+          },
+          "source_binding_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Binding Id"
+          },
+          "source_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Profile Id"
+          },
+          "source_store_id": {
+            "title": "Source Store Id",
+            "type": "string"
+          },
+          "source_workspace_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Workspace Path"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "state_version": {
+            "title": "State Version",
+            "type": "integer"
+          },
+          "target_binding_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Binding Id"
+          },
+          "target_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Target Kind",
+            "type": "string"
+          },
+          "target_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Profile Id"
+          },
+          "target_project_created": {
+            "default": false,
+            "title": "Target Project Created",
+            "type": "boolean"
+          },
+          "target_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Project Id"
+          },
+          "target_store_id": {
+            "title": "Target Store Id",
+            "type": "string"
+          },
+          "target_workspace_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Workspace Path"
+          },
+          "total_items": {
+            "default": 0,
+            "title": "Total Items",
+            "type": "integer"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "number"
+          },
+          "verified_items": {
+            "default": 0,
+            "title": "Verified Items",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "operation",
+          "mode",
+          "state",
+          "state_version",
+          "source_kind",
+          "source_store_id",
+          "target_kind",
+          "target_store_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "TransferJobSummary",
+        "type": "object"
+      },
+      "TransferPreviewItem": {
+        "additionalProperties": false,
+        "properties": {
+          "activity": {
+            "$ref": "#/components/schemas/TransferActivityInfo"
+          },
+          "child_list_complete": {
+            "default": true,
+            "title": "Child List Complete",
+            "type": "boolean"
+          },
+          "child_session_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Child Session Ids",
+            "type": "array"
+          },
+          "conflict_resolution": {
+            "default": "suffix",
+            "enum": [
+              "suffix",
+              "open_existing",
+              "skip",
+              "new_copy"
+            ],
+            "title": "Conflict Resolution",
+            "type": "string"
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/TransferConflictInfo"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "context_preview_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Preview Text"
+          },
+          "estimated_context_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Context Chars"
+          },
+          "excluded": {
+            "items": {
+              "$ref": "#/components/schemas/TranscriptExcluded"
+            },
+            "title": "Excluded",
+            "type": "array"
+          },
+          "losses": {
+            "items": {
+              "$ref": "#/components/schemas/TranscriptLoss"
+            },
+            "title": "Losses",
+            "type": "array"
+          },
+          "message_count": {
+            "title": "Message Count",
+            "type": "integer"
+          },
+          "parent_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Session Id"
+          },
+          "secret_findings": {
+            "items": {
+              "$ref": "#/components/schemas/SecretFinding"
+            },
+            "title": "Secret Findings",
+            "type": "array"
+          },
+          "session_kind": {
+            "default": "main",
+            "title": "Session Kind",
+            "type": "string"
+          },
+          "snapshot_id": {
+            "title": "Snapshot Id",
+            "type": "string"
+          },
+          "source_cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Cwd"
+          },
+          "source_fingerprint": {
+            "title": "Source Fingerprint",
+            "type": "string"
+          },
+          "source_session_id": {
+            "title": "Source Session Id",
+            "type": "string"
+          },
+          "source_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Version"
+          },
+          "target_cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Cwd"
+          },
+          "target_title": {
+            "title": "Target Title",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source_session_id",
+          "title",
+          "target_title",
+          "message_count",
+          "total_chars",
+          "activity",
+          "source_fingerprint",
+          "snapshot_id"
+        ],
+        "title": "TransferPreviewItem",
+        "type": "object"
+      },
+      "TransferPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "conflict_resolution": {
+            "default": "suffix",
+            "enum": [
+              "suffix",
+              "open_existing",
+              "skip",
+              "new_copy"
+            ],
+            "title": "Conflict Resolution",
+            "type": "string"
+          },
+          "include_attachments": {
+            "default": false,
+            "title": "Include Attachments",
+            "type": "boolean"
+          },
+          "include_tool_excerpts": {
+            "default": false,
+            "title": "Include Tool Excerpts",
+            "type": "boolean"
+          },
+          "max_context_chars": {
+            "default": 24000,
+            "maximum": 200000.0,
+            "minimum": 500.0,
+            "title": "Max Context Chars",
+            "type": "integer"
+          },
+          "operation": {
+            "enum": [
+              "copy_chat",
+              "copy_chats",
+              "copy_project",
+              "move_chat",
+              "move_chats",
+              "move_project",
+              "continue_in"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "redact_finding_ids": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Redact Finding Ids",
+            "type": "object"
+          },
+          "redactions": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/TranscriptRedaction"
+              },
+              "type": "array"
+            },
+            "title": "Redactions",
+            "type": "object"
+          },
+          "requested_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "full_import",
+                  "context_handoff",
+                  "first_message_draft"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Mode"
+          },
+          "root_mappings": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Root Mappings",
+            "type": "object"
+          },
+          "session_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Ids"
+          },
+          "source_cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Cwd"
+          },
+          "source_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Profile Id"
+          },
+          "source_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Project Id"
+          },
+          "target_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Target Kind",
+            "type": "string"
+          },
+          "target_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Profile Id"
+          },
+          "target_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Project Id"
+          },
+          "target_workspace_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Workspace Path"
+          }
+        },
+        "required": [
+          "operation",
+          "source_kind",
+          "target_kind"
+        ],
+        "title": "TransferPreviewRequest",
+        "type": "object"
+      },
+      "TransferPreviewResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "ambiguous_session_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ambiguous Session Ids",
+            "type": "array"
+          },
+          "archive_block_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Archive Block Reasons",
+            "type": "array"
+          },
+          "archive_eligible": {
+            "default": false,
+            "title": "Archive Eligible",
+            "type": "boolean"
+          },
+          "available_modes": {
+            "items": {
+              "enum": [
+                "full_import",
+                "context_handoff",
+                "first_message_draft"
+              ],
+              "type": "string"
+            },
+            "title": "Available Modes",
+            "type": "array"
+          },
+          "block_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Block Reasons",
+            "type": "array"
+          },
+          "blocked": {
+            "title": "Blocked",
+            "type": "boolean"
+          },
+          "checksum": {
+            "title": "Checksum",
+            "type": "string"
+          },
+          "distinct_source_roots": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Distinct Source Roots",
+            "type": "array"
+          },
+          "empty_binding_only": {
+            "default": false,
+            "title": "Empty Binding Only",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "number"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TransferPreviewItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "mode_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Mode Warnings",
+            "type": "array"
+          },
+          "operation": {
+            "enum": [
+              "copy_chat",
+              "copy_chats",
+              "copy_project",
+              "move_chat",
+              "move_chats",
+              "move_project",
+              "continue_in"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "preview_id": {
+            "title": "Preview Id",
+            "type": "string"
+          },
+          "recommended_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "full_import",
+                  "context_handoff",
+                  "first_message_draft"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommended Mode"
+          },
+          "requires_root_mapping": {
+            "default": false,
+            "title": "Requires Root Mapping",
+            "type": "boolean"
+          },
+          "same_store": {
+            "default": false,
+            "title": "Same Store",
+            "type": "boolean"
+          },
+          "same_store_copy": {
+            "default": false,
+            "title": "Same Store Copy",
+            "type": "boolean"
+          },
+          "selected_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "full_import",
+                  "context_handoff",
+                  "first_message_draft"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Mode"
+          },
+          "source_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Profile Id"
+          },
+          "source_store_id": {
+            "title": "Source Store Id",
+            "type": "string"
+          },
+          "target_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Target Kind",
+            "type": "string"
+          },
+          "target_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Profile Id"
+          },
+          "target_store_id": {
+            "title": "Target Store Id",
+            "type": "string"
+          },
+          "unavailable_modes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Unavailable Modes",
+            "type": "object"
+          },
+          "workspace_diff": {
+            "$ref": "#/components/schemas/WorkspaceDiffInfo"
+          }
+        },
+        "required": [
+          "preview_id",
+          "checksum",
+          "expires_at",
+          "operation",
+          "source_kind",
+          "source_store_id",
+          "target_kind",
+          "target_store_id",
+          "available_modes",
+          "blocked",
+          "workspace_diff"
+        ],
+        "title": "TransferPreviewResponse",
+        "type": "object"
+      },
+      "TransferSummaryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "custom_instruction": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Instruction"
+          },
+          "model": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "preview_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Preview Id",
+            "type": "string"
+          },
+          "provider_profile_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Provider Profile Id",
+            "type": "string"
+          },
+          "session_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview_id",
+          "session_id",
+          "provider_profile_id",
+          "model"
+        ],
+        "title": "TransferSummaryRequest",
+        "type": "object"
+      },
+      "TransferSummaryResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "char_count": {
+            "title": "Char Count",
+            "type": "integer"
+          },
+          "content_sha256": {
+            "title": "Content Sha256",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "preview_id": {
+            "title": "Preview Id",
+            "type": "string"
+          },
+          "provider_profile_id": {
+            "title": "Provider Profile Id",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "summary_text": {
+            "title": "Summary Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview_id",
+          "session_id",
+          "provider_profile_id",
+          "model",
+          "summary_text",
+          "content_sha256",
+          "char_count"
+        ],
+        "title": "TransferSummaryResponse",
+        "type": "object"
+      },
+      "UnifiedProjectItem": {
+        "additionalProperties": false,
+        "properties": {
+          "canonical_path": {
+            "title": "Canonical Path",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "local_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Project Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "roots": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roots",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/UnifiedProjectSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceInspection"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "canonical_path",
+          "workspace"
+        ],
+        "title": "UnifiedProjectItem",
+        "type": "object"
+      },
+      "UnifiedProjectList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UnifiedProjectItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "title": "UnifiedProjectList",
+        "type": "object"
+      },
+      "UnifiedProjectSource": {
+        "additionalProperties": false,
+        "properties": {
+          "binding_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Id"
+          },
+          "binding_status": {
+            "default": "active",
+            "enum": [
+              "active",
+              "ide_only_until_first_message",
+              "hidden"
+            ],
+            "title": "Binding Status",
+            "type": "string"
+          },
+          "external_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Project Id"
+          },
+          "profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Id"
+          },
+          "profile_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Name"
+          },
+          "source_kind": {
+            "enum": [
+              "ide",
+              "codex",
+              "opencode"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_kind",
+          "store_id"
+        ],
+        "title": "UnifiedProjectSource",
         "type": "object"
       },
       "ValidationError": {
@@ -8751,6 +11960,161 @@
         "title": "WaitingReason",
         "type": "object"
       },
+      "WorkspaceComparison": {
+        "additionalProperties": false,
+        "properties": {
+          "branch_differs": {
+            "title": "Branch Differs",
+            "type": "boolean"
+          },
+          "head_differs": {
+            "title": "Head Differs",
+            "type": "boolean"
+          },
+          "root_differs": {
+            "title": "Root Differs",
+            "type": "boolean"
+          },
+          "same_directory": {
+            "title": "Same Directory",
+            "type": "boolean"
+          },
+          "source_inspection": {
+            "$ref": "#/components/schemas/WorkspaceInspection"
+          },
+          "target_inspection": {
+            "$ref": "#/components/schemas/WorkspaceInspection"
+          }
+        },
+        "required": [
+          "same_directory",
+          "root_differs",
+          "head_differs",
+          "branch_differs",
+          "source_inspection",
+          "target_inspection"
+        ],
+        "title": "WorkspaceComparison",
+        "type": "object"
+      },
+      "WorkspaceDiffInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "different_revision": {
+            "default": false,
+            "title": "Different Revision",
+            "type": "boolean"
+          },
+          "different_root": {
+            "default": false,
+            "title": "Different Root",
+            "type": "boolean"
+          },
+          "same_folder": {
+            "default": false,
+            "title": "Same Folder",
+            "type": "boolean"
+          },
+          "source": {
+            "$ref": "#/components/schemas/WorkspaceFolderSummary"
+          },
+          "target": {
+            "$ref": "#/components/schemas/WorkspaceFolderSummary"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "target"
+        ],
+        "title": "WorkspaceDiffInfo",
+        "type": "object"
+      },
+      "WorkspaceFolderSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "canonical_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Path"
+          },
+          "exists": {
+            "default": false,
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "git_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Branch"
+          },
+          "git_dirty": {
+            "default": false,
+            "title": "Git Dirty",
+            "type": "boolean"
+          },
+          "git_head_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Head Sha"
+          },
+          "git_root_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Root Path"
+          },
+          "occupied_worktrees": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Occupied Worktrees",
+            "type": "array"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          }
+        },
+        "title": "WorkspaceFolderSummary",
+        "type": "object"
+      },
       "WorkspaceInfo": {
         "additionalProperties": false,
         "properties": {
@@ -8831,6 +12195,147 @@
           "git_dirty"
         ],
         "title": "WorkspaceInfo",
+        "type": "object"
+      },
+      "WorkspaceInspection": {
+        "additionalProperties": false,
+        "properties": {
+          "canonical_path": {
+            "title": "Canonical Path",
+            "type": "string"
+          },
+          "entered_path": {
+            "title": "Entered Path",
+            "type": "string"
+          },
+          "exists": {
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "git_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Branch"
+          },
+          "git_dirty": {
+            "default": false,
+            "title": "Git Dirty",
+            "type": "boolean"
+          },
+          "git_head_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Head Sha"
+          },
+          "git_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Root"
+          },
+          "identity_dev": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Dev"
+          },
+          "identity_ino": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Ino"
+          },
+          "is_worktree": {
+            "default": false,
+            "title": "Is Worktree",
+            "type": "boolean"
+          },
+          "matched_local_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Local Project Id"
+          },
+          "matched_local_project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Local Project Name"
+          },
+          "occupied_worktrees": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Occupied Worktrees",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entered_path",
+          "canonical_path",
+          "exists"
+        ],
+        "title": "WorkspaceInspection",
+        "type": "object"
+      },
+      "WorkspaceInspectionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "comparison": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inspection": {
+            "$ref": "#/components/schemas/WorkspaceInspection"
+          }
+        },
+        "required": [
+          "inspection"
+        ],
+        "title": "WorkspaceInspectionResponse",
         "type": "object"
       },
       "WorkspaceReview": {
@@ -9744,6 +13249,278 @@
         "summary": "Capabilities",
         "tags": [
           "domain"
+        ]
+      }
+    },
+    "/api/catalog/inspect_workspace": {
+      "post": {
+        "operationId": "inspect_workspace_endpoint_api_catalog_inspect_workspace_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InspectWorkspaceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceInspectionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Inspect Workspace Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/catalog/projects": {
+      "get": {
+        "operationId": "list_unified_projects_endpoint_api_catalog_projects_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source_filter",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "ide",
+                "codex",
+                "opencode"
+              ],
+              "title": "Source Filter",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "profile_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Profile Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_hidden",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Hidden",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnifiedProjectList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Unified Projects Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/catalog/sessions": {
+      "get": {
+        "operationId": "list_unified_sessions_endpoint_api_catalog_sessions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source_filter",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "ide",
+                "codex",
+                "opencode"
+              ],
+              "title": "Source Filter",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "profile_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Profile Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "local_project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Local Project Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cwd",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cwd"
+            }
+          },
+          {
+            "in": "query",
+            "name": "archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Archived",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "session_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "main",
+                    "branch",
+                    "service"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeSessionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Unified Sessions Endpoint",
+        "tags": [
+          "transfers"
         ]
       }
     },
@@ -10917,6 +14694,511 @@
         "summary": "Harness Test Endpoint",
         "tags": [
           "domain"
+        ]
+      }
+    },
+    "/api/harness_profiles/{profile_id}/capabilities/transfer_probe": {
+      "post": {
+        "operationId": "probe_transfer_capabilities_endpoint_api_harness_profiles__profile_id__capabilities_transfer_probe_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessCapabilityReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Probe Transfer Capabilities Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/harness_profiles/{profile_id}/projects": {
+      "get": {
+        "operationId": "list_profile_projects_endpoint_api_harness_profiles__profile_id__projects_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_hidden",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Hidden",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileProjectPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Profile Projects Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/harness_profiles/{profile_id}/sessions": {
+      "get": {
+        "operationId": "list_profile_sessions_endpoint_api_harness_profiles__profile_id__sessions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cwd",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cwd"
+            }
+          },
+          {
+            "in": "query",
+            "name": "archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Archived",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "session_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "main",
+                    "branch",
+                    "service"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeSessionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Profile Sessions Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      },
+      "post": {
+        "operationId": "create_native_session_endpoint_api_harness_profiles__profile_id__sessions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateNativeSessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeSessionItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Native Session Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/harness_profiles/{profile_id}/sessions/{session_id}/messages": {
+      "get": {
+        "operationId": "list_native_session_messages_endpoint_api_harness_profiles__profile_id__sessions__session_id__messages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeMessagePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Native Session Messages Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/harness_profiles/{profile_id}/sessions/{session_id}/turns": {
+      "post": {
+        "operationId": "send_native_turn_endpoint_api_harness_profiles__profile_id__sessions__session_id__turns_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendNativeTurnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeTurnRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Native Turn Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/harness_profiles/{profile_id}/sessions/{session_id}/turns/{turn_id}": {
+      "get": {
+        "operationId": "get_native_turn_endpoint_api_harness_profiles__profile_id__sessions__session_id__turns__turn_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeTurnRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Native Turn Endpoint",
+        "tags": [
+          "transfers"
         ]
       }
     },
@@ -14825,6 +19107,378 @@
         "summary": "Create Version Endpoint",
         "tags": [
           "domain"
+        ]
+      }
+    },
+    "/api/transfers": {
+      "get": {
+        "operationId": "list_transfers_endpoint_api_transfers_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TransferJobSummary"
+                  },
+                  "title": "Response List Transfers Endpoint Api Transfers Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Transfers Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      },
+      "post": {
+        "operationId": "create_transfer_endpoint_api_transfers_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferJobDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Transfer Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/transfers/preview": {
+      "post": {
+        "operationId": "preview_transfer_endpoint_api_transfers_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Transfer Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/transfers/snapshots/{snapshot_id}": {
+      "delete": {
+        "operationId": "delete_transfer_snapshot_endpoint_api_transfers_snapshots__snapshot_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "snapshot_id",
+            "required": true,
+            "schema": {
+              "title": "Snapshot Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Transfer Snapshot Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      },
+      "get": {
+        "operationId": "get_transfer_snapshot_endpoint_api_transfers_snapshots__snapshot_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "snapshot_id",
+            "required": true,
+            "schema": {
+              "title": "Snapshot Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedSnapshotResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Transfer Snapshot Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/transfers/summarize": {
+      "post": {
+        "operationId": "summarize_transfer_endpoint_api_transfers_summarize_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferSummaryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Summarize Transfer Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/transfers/{transfer_id}": {
+      "get": {
+        "operationId": "get_transfer_endpoint_api_transfers__transfer_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_draft_text",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Draft Text",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferJobDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Transfer Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/transfers/{transfer_id}/actions": {
+      "post": {
+        "operationId": "transfer_action_endpoint_api_transfers__transfer_id__actions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferJobDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Transfer Action Endpoint",
+        "tags": [
+          "transfers"
         ]
       }
     },

@@ -164,3 +164,91 @@ auth probe снова завершился `Empty`: ошибка отсутст�
 остаётся unverified. Ошибка Basic auth локального OpenCode server не доказывает
 отказ credentials его provider. Автономная запись, восстановление незавершённого
 внешнего действия и реальный межharness fallback этими probes не подтверждены.
+
+## Межharness перенос чатов — этап 0, 13.12.2026
+
+Проверены установленные **codex-cli 0.177.4** и **opencode v2.3.0** на Windows 10 x64 (Python 3.12.7)
+в полностью изолированных временных профилях (`CODEX_HOME`, `XDG_*`, одноразовые Git-каталоги,
+отдельный SQLite `data_dir`) с локальным синтетическим OpenAI-compatible провайдером на `127.0.0.1`
+(`/v1/responses` и `/v1/chat/completions`). Внешних вызовов модели — **0**; пользовательские каталоги
+harness не читались и не изменялись; `git status` всех тестовых каталогов остался чистым.
+Наблюдение: [2026-12-13-harness-transfer-stage0.json](fixtures/2026-12-13-harness-transfer-stage0.json),
+воспроизведение: `backend/.venv/Scripts/python.exe scripts/probe_harness_transfer.py --output <new.json>`.
+
+### Проверенные контракты и ограничения протоколов
+
+- **Codex 0.177.4 (App Server JSON-RPC stdio):**
+  - В обычной схеме (110 методов) подтверждены `thread/list`, `thread/read`, `thread/turns/list`,
+    `thread/items/list`, `thread/start`, `thread/resume`, `thread/inject_items`, `thread/archive`,
+    `thread/unarchive`, `thread/fork`, `thread/name/set`, `thread/delete`.
+  - В `--experimental` (194 метода) находятся `project/list`, `project/create`, `project/import`;
+    без `capabilities: {experimentalApi: true}` в `initialize` сервер возвращает `-32600`.
+    Пустые проекты создаются (`recencyAt: null`) и сохраняются после перезапуска. `project/import`
+    привязывает только существующие `thread.id` Codex (чужой/несуществующий ID даёт `-32602`) и не
+    является импортом сторонней истории.
+  - Постраничное чтение `thread/list` (`nextCursor`/`backwardsCursor`), `thread/turns/list`
+    (`itemsView: "full"`, `sortDirection: "asc"`) и `thread/items/list` подтверждено; одинаковые
+    названия через `thread/name/set` разрешены. Нюанс: потоки, созданные через `app-server`, имеют
+    `source: "vscode"`, поэтому фильтр `sourceKinds: ["appServer"]` их не возвращает.
+  - `thread/inject_items` принимает сырые Responses API `message`-элементы (0 вызовов модели),
+    переживает перезапуск `app-server` и доставляет все реплики (роли `user`/`assistant`, код,
+    Unicode) в модель на следующем `turn/start`. **Ограничение:** внедрённые элементы не возвращаются
+    в `thread/read`, `thread/turns/list` и `thread/items/list` ни до, ни после перезапуска/хода,
+    а поток без первого реального хода отсутствует в `thread/list` (появляется там только после
+    первого завершённого `turn/start`, при этом `thread/read` и `thread/resume` по `threadId` работают).
+  - `thread/archive` и `thread/unarchive` обратимы и сохраняются после перезапуска; последующие
+    `thread/resume` и `turn/start` проходят. Обычный `thread/fork` (`forkedFromId`) и
+    `attachToSource: true` (`attachedToThreadId`) при архивировании родителя не каскадировались;
+    каскад для `subAgentThreadSpawn` в этом прогоне `unverified`.
+- **OpenCode v2.3.0 (HTTP v2 `/api/*`, CLI, ACP):**
+  - **Изменение относительно v1.18:** OpenAPI находится по `/openapi.json` (139 маршрутов),
+    все REST-пути перенесены под `/api/*` (`/api/info`, `/api/project`, `/api/session`,
+    `/api/session/{sessionID}/message`, `/prompt`, `/synthetic`, `/fork`, `/interrupt`,
+    `/api/experimental/session/import`, `/api/experimental/session/{sessionID}/export`);
+    прежние `/session`, `/global/health`, `/doc` отсутствуют, флаг `serve --pure` удалён.
+    Basic auth на `/api/*` возвращает `401` без учётных данных.
+  - `POST /api/experimental/session/import` (и CLI `opencode session import --server <url> --directory <dir>`)
+    выполняет полноценный импорт с сохранением ролей `user`/`assistant`, порядка, блоков кода,
+    Unicode и связи `parentID` (0 вызовов модели), переживает перезапуск сервера, виден в
+    `opencode acp` (`session/list` и `session/load` с реплеем `user_message_chunk`/`agent_message_chunk`)
+    и полностью доходит до модели на следующем `/prompt`.
+  - **Нюансы OpenCode v2:**
+    1. Импорт **сохраняет переданный `info.id`** (`^ses`), а не генерирует новый: вызывающая сторона
+       обязана создавать свежий `ses_*` ID. При конфликте ID HTTP возвращает `409 ConflictError`,
+       тогда как CLI `opencode session import` пишет `Session already exists` в stderr и выходит с кодом `0`.
+    2. `PATCH /api/session/{id}` с `{"archived": true/false}` (`204`) обратим и переживает перезапуск,
+       не каскадируется на `fork` и `parentID`-дочерние сессии; но `GET /api/session` без параметра
+       `archived` возвращает **и активные, и архивные** сессии (нужен явный `archived=false` / `archived=true`).
+    3. `GET /api/session/{id}/message` возвращает `400 InvalidCursorError`, если передавать `order`
+       вместе с `cursor` (направление уже закодировано внутри курсора); список включает служебные
+       маркеры `type: "idle"`.
+    4. `POST /api/session/{id}/synthetic` с `resume: false` (0 вызовов модели) кладёт контекст в
+       `/inbox` (до первого хода в `/message` его нет), переживает перезапуск и доставляется в модель
+       (и попадает в `/message` как `type: "synthetic"`) при первом `/prompt`.
+- **Agents IDE (локальный SQLite `Project`/`Chat`/`Message`):**
+  - `archive_chat` поддерживает обратимое архивирование с оптимистичной проверкой `expected_version`
+    (`version_conflict`) и защитой от активных Run.
+  - Ограничение уникальности `uq_chats_project_title` отклоняет дублирующиеся заголовки внутри одного
+    проекта (`conflict`) — при импорте требуется суффикс заголовка.
+  - Быстрая пакетная вставка через `add_message()` на Windows может давать одинаковый `created_at`
+    в пределах тика часов и перемешивать порядок по случайному UUIDv4 `id`; массовый импорт в SQLite
+    обязан задавать строго монотонный `created_at` (или отдельный порядковый ключ).
+
+### Матрица возможностей и go/no-go (codex-cli 0.177.4 ↔ opencode v2.3.0 ↔ Agents IDE)
+
+| Направление | `full_import` | `context_handoff` | `first_message_draft` | `archive_and_restore` (источник) | Основание |
+| --- | --- | --- | --- | --- | --- |
+| Codex → OpenCode | **go** | **go** | **go** | **go** (с оговоркой) | `POST /api/experimental/session/import` со свежим `ses_*` ID; роли, порядок, перезапуск, ACP и вход модели подтверждены. У Codex `subAgentThreadSpawn`-каскад `unverified`. |
+| OpenCode → Codex | **no-go** | **go** (с оговоркой) | **go** | **go** | `thread/inject_items` невидим в UI/API истории и `thread/list` до 1-го хода, но доставляет контекст модели после перезапуска; архив OpenCode обратим. |
+| Agents IDE → OpenCode | **go** | **go** | **go** | **go** | Тот же `POST /api/experimental/session/import` / `/synthetic`; `archive_chat` с `expected_version` обратим. |
+| OpenCode → Agents IDE | **go** | **go** | **go** | **go** | SQLite `Chat`/`Message` с монотонным `created_at` и суффиксом дублей заголовков; архив OpenCode обратим. |
+| Agents IDE → Codex | **no-go** | **go** (с оговоркой) | **go** | **go** | Те же ограничения `thread/inject_items` (только контекст модели; полная история остаётся в IDE). |
+| Codex → Agents IDE | **go** | **go** | **go** | **go** (с оговоркой) | Постраничное чтение Codex → SQLite с монотонным `created_at` и суффиксом дублей; у Codex `subAgentThreadSpawn`-каскад `unverified`. |
+
+### Сквозная верификация реализации (этапы 1–5, 13.12.2026)
+
+- **Production-адаптеры на реальных бинарниках (изолированные профили, 0 вызовов внешних LLM):**
+  - `OpenCodeCatalogAdapter` против `opencode.exe v2.3.0` (`test_live_opencode_catalog_adapter_isolated`, `test_defect5_live_opencode_managed_turn_persists_user_and_assistant_reply`, `test_defect_c_live_opencode_long_turn_over_60s_completes_and_persists`, `test_defect_d_opencode_create_session_persists_marker_mock_and_live`): подтверждены `list_projects`, `create_session` (с персистентным `metadata.agents_ide_marker`), `import_transcript` (с полем `model` в `assistant`-сообщениях и свежими `ses_*`/`msg_*` ID), повторная проверка через отдельное HTTP-соединение (`verify_session`), `find_by_marker` между отдельными процессами, `inject_context` (`/api/session/{id}/synthetic`, `resume: false`), `archive_session`/`unarchive_session` (`PATCH archived`), фоновое удержание локального `opencode serve` для долгих ходов >60с (проверено на 63с задержке) и чистое завершение процесса. Так как `PATCH /api/session/{id}` не поддерживает атомарный `If-Match`/CAS, `probe_transfer_capabilities` помечает `concurrent_write_guard: unsupported` — для OpenCode-источников разрешено копирование, а перенос с архивированием блокируется.
+  - `CodexCatalogAdapter` против `codex.exe 0.177.4` (`test_live_codex_catalog_adapter_isolated`, `test_defect2_live_opencode_to_codex_cannot_archive_original`): подтверждены `list_projects` с `experimentalApi: true`, `create_session`, явный отказ `import_transcript` (`CatalogUnsupportedError`), `inject_context` (`thread/inject_items`), повторная проверка через отдельный процесс `codex app-server` после освобождения writer-лока (`verify_session`), `archive_session`/`unarchive_session` и чистое завершение процесса. Так как `thread/archive` не поддерживает атомарный CAS и каскад `subAgentThreadSpawn` не подтверждён, `concurrent_write_guard: unsupported` блокирует перенос с архивированием из Codex (разрешено копирование).
+  - `AgentsIdeCatalogAdapter` (SQLite): подтверждён атомарный контроль конкурентной записи (`archive_session_checked` внутри `BEGIN IMMEDIATE` с проверкой `expected_version`, количества сообщений и последнего `message_id`), `concurrent_write_guard: verified`.
+- **UI и контракты:** `scripts/generate_contracts.py --check`, `ruff`, `mypy src`, Vitest (`185` тестов) и Playwright E2E (`frontend/tests/e2e/harness_transfer.spec.ts` + `projects.spec.ts`, **10/10**, 0 `pageerror`, вкл. реальный IDE → IDE тест без подмены `/api/transfers/*` с двумя последовательными секретами разной длины и E2E режима «Все» с внешним `project_id`).

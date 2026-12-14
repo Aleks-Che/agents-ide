@@ -765,6 +765,222 @@ class PlanningEvent(Base):
     payload_json: Mapped[str] = mapped_column(Text, default="{}")
 
 
+class HarnessProjectBinding(Base):
+    __tablename__ = "harness_project_bindings"
+    __table_args__ = (
+        UniqueConstraint(
+            "store_id", "canonical_path", name="uq_harness_project_bindings_store_path"
+        ),
+        Index("ix_harness_project_bindings_local_project", "local_project_id"),
+        Index("ix_harness_project_bindings_profile", "harness_profile_id"),
+        CheckConstraint(
+            "source_kind IN ('ide','codex','opencode')",
+            name="ck_harness_project_bindings_source_kind",
+        ),
+        CheckConstraint(
+            "binding_status IN ('active','ide_only_until_first_message','hidden')",
+            name="ck_harness_project_bindings_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    source_kind: Mapped[str] = mapped_column(String(32))
+    harness_profile_id: Mapped[str | None] = mapped_column(ForeignKey("harness_profiles.id"))
+    store_id: Mapped[str] = mapped_column(String(128))
+    external_project_id: Mapped[str | None] = mapped_column(String(256))
+    name: Mapped[str] = mapped_column(String(256))
+    canonical_path: Mapped[str] = mapped_column(String(1024))
+    roots_json: Mapped[str] = mapped_column(Text, default="[]")
+    workspace_identity_dev: Mapped[int | None] = mapped_column(BigInteger)
+    workspace_identity_ino: Mapped[int | None] = mapped_column(BigInteger)
+    local_project_id: Mapped[str | None] = mapped_column(ForeignKey("projects.id"))
+    binding_status: Mapped[str] = mapped_column(String(32), default="active")
+    hidden_at: Mapped[float | None] = mapped_column(Float)
+    hidden_by_transfer_id: Mapped[str | None] = mapped_column(String(32))
+    metadata_json: Mapped[str] = mapped_column(Text, default="{}")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[float] = mapped_column(Float, default=_utcnow)
+    updated_at: Mapped[float] = mapped_column(Float, default=_utcnow)
+
+
+class HarnessSessionIndex(Base):
+    __tablename__ = "harness_session_index"
+    __table_args__ = (
+        UniqueConstraint(
+            "store_id", "external_session_id", name="uq_harness_session_index_store_session"
+        ),
+        Index("ix_harness_session_index_store_cwd", "store_id", "cwd"),
+        Index("ix_harness_session_index_store_parent", "store_id", "parent_external_session_id"),
+        CheckConstraint(
+            "harness_kind IN ('ide','codex','opencode')",
+            name="ck_harness_session_index_kind",
+        ),
+        CheckConstraint(
+            "session_kind IN ('main','branch','service')",
+            name="ck_harness_session_index_session_kind",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    store_id: Mapped[str] = mapped_column(String(128))
+    harness_kind: Mapped[str] = mapped_column(String(32))
+    external_session_id: Mapped[str] = mapped_column(String(256))
+    external_project_id: Mapped[str | None] = mapped_column(String(256))
+    parent_external_session_id: Mapped[str | None] = mapped_column(String(256))
+    session_kind: Mapped[str] = mapped_column(String(32), default="main")
+    cwd: Mapped[str | None] = mapped_column(String(1024))
+    title: Mapped[str] = mapped_column(String(512))
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    message_count: Mapped[int | None] = mapped_column(Integer)
+    source_updated_at: Mapped[float | None] = mapped_column(Float)
+    provenance_json: Mapped[str | None] = mapped_column(Text)
+    metadata_json: Mapped[str] = mapped_column(Text, default="{}")
+    last_synced_at: Mapped[float] = mapped_column(Float, default=_utcnow)
+    created_at: Mapped[float] = mapped_column(Float, default=_utcnow)
+    updated_at: Mapped[float] = mapped_column(Float, default=_utcnow)
+
+
+class TranscriptSnapshot(Base):
+    __tablename__ = "transcript_snapshots"
+    __table_args__ = (
+        Index("ix_transcript_snapshots_retention_expires", "retention_kind", "expires_at"),
+        CheckConstraint(
+            "retention_kind IN ('temporary','saved_history')",
+            name="ck_transcript_snapshots_retention",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    store_id: Mapped[str] = mapped_column(String(128))
+    source_kind: Mapped[str] = mapped_column(String(32))
+    external_session_id: Mapped[str] = mapped_column(String(256))
+    schema_version: Mapped[str] = mapped_column(String(32), default="TranscriptV1")
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    byte_size: Mapped[int] = mapped_column(Integer)
+    blob_ref: Mapped[str] = mapped_column(String(64))
+    retention_kind: Mapped[str] = mapped_column(String(32), default="temporary")
+    expires_at: Mapped[float | None] = mapped_column(Float)
+    deleted_at: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[float] = mapped_column(Float, default=_utcnow)
+    updated_at: Mapped[float] = mapped_column(Float, default=_utcnow)
+
+
+class TransferPreview(Base):
+    __tablename__ = "transfer_previews"
+    __table_args__ = (Index("ix_transfer_previews_expires", "expires_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    checksum: Mapped[str] = mapped_column(String(64))
+    request_json: Mapped[str] = mapped_column(Text)
+    preview_json: Mapped[str] = mapped_column(Text)
+    redactions_json: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[float] = mapped_column(Float)
+    consumed_by_job_id: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[float] = mapped_column(Float, default=_utcnow)
+    updated_at: Mapped[float] = mapped_column(Float, default=_utcnow)
+
+
+class TransferJob(Base):
+    __tablename__ = "transfer_jobs"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_transfer_jobs_idempotency"),
+        Index("ix_transfer_jobs_state_lease", "state", "lease_expires_at"),
+        Index("ix_transfer_jobs_target_store", "target_store_id"),
+        CheckConstraint(
+            "operation IN ('copy_chat','copy_chats','copy_project',"
+            "'move_chat','move_chats','move_project','continue_in')",
+            name="ck_transfer_jobs_operation",
+        ),
+        CheckConstraint(
+            "mode IN ('full_import','context_handoff','first_message_draft')",
+            name="ck_transfer_jobs_mode",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    operation: Mapped[str] = mapped_column(String(32))
+    mode: Mapped[str] = mapped_column(String(32))
+    format_version: Mapped[str] = mapped_column(String(32), default="TranscriptV1")
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    preview_id: Mapped[str] = mapped_column(String(32))
+    preview_checksum: Mapped[str] = mapped_column(String(64))
+    source_kind: Mapped[str] = mapped_column(String(32))
+    source_profile_id: Mapped[str | None] = mapped_column(String(32))
+    source_store_id: Mapped[str] = mapped_column(String(128))
+    target_kind: Mapped[str] = mapped_column(String(32))
+    target_profile_id: Mapped[str | None] = mapped_column(String(32))
+    target_store_id: Mapped[str] = mapped_column(String(128))
+    source_workspace_path: Mapped[str | None] = mapped_column(String(1024))
+    target_workspace_path: Mapped[str | None] = mapped_column(String(1024))
+    target_project_id: Mapped[str | None] = mapped_column(String(256))
+    target_project_created: Mapped[bool] = mapped_column(Boolean, default=False)
+    target_binding_id: Mapped[str | None] = mapped_column(String(32))
+    source_binding_id: Mapped[str | None] = mapped_column(String(32))
+    source_binding_hidden: Mapped[bool] = mapped_column(Boolean, default=False)
+    options_json: Mapped[str] = mapped_column(Text, default="{}")
+    state: Mapped[str] = mapped_column(String(32), default="queued")
+    state_version: Mapped[int] = mapped_column(Integer, default=1)
+    lease_owner: Mapped[str | None] = mapped_column(String(64))
+    lease_expires_at: Mapped[float | None] = mapped_column(Float)
+    owner_pid: Mapped[int | None] = mapped_column(Integer)
+    owner_create_time: Mapped[float | None] = mapped_column(Float)
+    generation: Mapped[int] = mapped_column(Integer, default=0)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    archive_confirmed_at: Mapped[float | None] = mapped_column(Float)
+    summary_json: Mapped[str] = mapped_column(Text, default="{}")
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[float] = mapped_column(Float, default=_utcnow)
+    updated_at: Mapped[float] = mapped_column(Float, default=_utcnow)
+    finished_at: Mapped[float | None] = mapped_column(Float)
+
+    items: Mapped[list[TransferItem]] = relationship(back_populates="job", cascade="all")
+
+
+class TransferItem(Base):
+    __tablename__ = "transfer_items"
+    __table_args__ = (
+        UniqueConstraint("job_id", "source_session_id", name="uq_transfer_items_job_source"),
+        UniqueConstraint("operation_marker", name="uq_transfer_items_operation_marker"),
+        Index("ix_transfer_items_job", "job_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("transfer_jobs.id"))
+    ordinal: Mapped[int] = mapped_column(Integer)
+    source_session_id: Mapped[str] = mapped_column(String(256))
+    source_title: Mapped[str] = mapped_column(String(512))
+    source_cwd: Mapped[str | None] = mapped_column(String(1024))
+    target_cwd: Mapped[str | None] = mapped_column(String(1024))
+    source_fingerprint: Mapped[str] = mapped_column(String(64))
+    source_version: Mapped[int | None] = mapped_column(Integer)
+    child_session_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    snapshot_id: Mapped[str | None] = mapped_column(String(32))
+    operation_marker: Mapped[str] = mapped_column(String(64))
+    mode: Mapped[str] = mapped_column(String(32))
+    conflict_resolution: Mapped[str] = mapped_column(String(32), default="suffix")
+    target_title: Mapped[str | None] = mapped_column(String(512))
+    target_session_id: Mapped[str | None] = mapped_column(String(256))
+    draft_text_blob_ref: Mapped[str | None] = mapped_column(String(64))
+    intent_recorded_at: Mapped[float | None] = mapped_column(Float)
+    state: Mapped[str] = mapped_column(String(32), default="pending")
+    verification_state: Mapped[str] = mapped_column(String(32), default="pending")
+    verification_json: Mapped[str] = mapped_column(Text, default="{}")
+    archive_state: Mapped[str] = mapped_column(String(32), default="none")
+    archive_block_reason: Mapped[str | None] = mapped_column(Text)
+    archived_children_json: Mapped[str] = mapped_column(Text, default="[]")
+    losses_json: Mapped[str] = mapped_column(Text, default="[]")
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[float] = mapped_column(Float, default=_utcnow)
+    updated_at: Mapped[float] = mapped_column(Float, default=_utcnow)
+
+    job: Mapped[TransferJob] = relationship(back_populates="items")
+
+
 __all__ = [
     "Base",
     "Project",
@@ -795,4 +1011,10 @@ __all__ = [
     "PlanningRevision",
     "PlanningAnswer",
     "PlanningEvent",
+    "HarnessProjectBinding",
+    "HarnessSessionIndex",
+    "TranscriptSnapshot",
+    "TransferPreview",
+    "TransferJob",
+    "TransferItem",
 ]

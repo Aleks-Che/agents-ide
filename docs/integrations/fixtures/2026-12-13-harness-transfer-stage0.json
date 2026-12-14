@@ -1,0 +1,310 @@
+{
+  "observed_at": "2026-12-13T19:34:20.763244+00:00",
+  "fixture_version": 1,
+  "stage": "harness_transfer_stage0",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "python": "3.12.7",
+  "external_model_calls": 0,
+  "provider": "synthetic loopback OpenAI-compatible (Responses + Chat Completions)",
+  "versions": {
+    "codex": "codex-cli 0.177.4",
+    "opencode": "opencode v2.3.0"
+  },
+  "codex_schema": {
+    "normal_method_count": 110,
+    "experimental_method_count": 194,
+    "checked_methods": {
+      "thread/list": "normal",
+      "thread/read": "normal",
+      "thread/turns/list": "normal",
+      "thread/items/list": "normal",
+      "thread/start": "normal",
+      "thread/resume": "normal",
+      "thread/inject_items": "normal",
+      "thread/archive": "normal",
+      "thread/unarchive": "normal",
+      "thread/fork": "normal",
+      "thread/name/set": "normal",
+      "thread/delete": "normal",
+      "project/list": "experimental_only",
+      "project/create": "experimental_only",
+      "project/import": "experimental_only"
+    }
+  },
+  "codex_primitives": {
+    "codex_home_isolated": true,
+    "default_thread_source_for_app_server": "vscode",
+    "history_mode": "paginated",
+    "duplicate_titles_allowed": true,
+    "thread_list_default_providers_count": 2,
+    "thread_list_empty_providers_count": 2,
+    "thread_list_paginated_limit_1": {
+      "page1_count": 1,
+      "page1_has_next_cursor": true,
+      "page1_has_backwards_cursor": true,
+      "page2_count": 1,
+      "page2_has_next_cursor": false
+    },
+    "thread_list_source_kinds_quirk": {
+      "appServer_count": 0,
+      "vscode_count": 2
+    },
+    "thread_turns_list_pages_read": 2,
+    "thread_items_list_paginated_counts": [
+      2,
+      2
+    ],
+    "thread_read_metadata_name": "Duplicate Chat Title",
+    "experimental_projects": {
+      "without_experimental_api_error": {
+        "code": -32600,
+        "message": "project/list requires experimentalApi capability"
+      },
+      "empty_project_created": true,
+      "empty_project_recency_is_null": true,
+      "persisted_after_restart": true,
+      "project_import_existing_thread_ok": true,
+      "project_import_foreign_id_error": {
+        "code": -32602,
+        "message": "thread not found: foreign-nonexistent-id"
+      }
+    },
+    "fork_and_archive": {
+      "ordinary_fork_created": true,
+      "ordinary_fork_parent_field": true,
+      "attached_fork_created": true,
+      "attached_fork_parent_field": true,
+      "parent_archived": true,
+      "ordinary_fork_cascaded": false,
+      "attached_fork_cascaded": false,
+      "subagent_spawn_cascade": "unverified",
+      "archived_persisted_after_restart": true,
+      "unarchive_ok": true,
+      "resume_and_turn_after_unarchive_ok": true
+    },
+    "workspace_git_clean": true
+  },
+  "opencode_primitives": {
+    "paths_isolated": true,
+    "openapi_endpoint": "/openapi.json",
+    "openapi_path_count": 139,
+    "v1_legacy_paths_present": {
+      "/session": false,
+      "/global/health": false,
+      "/doc": false
+    },
+    "v2_key_paths_present": {
+      "/api/info": true,
+      "/api/project": true,
+      "/api/session": true,
+      "/api/session/{sessionID}": true,
+      "/api/session/{sessionID}/message": true,
+      "/api/session/{sessionID}/prompt": true,
+      "/api/session/{sessionID}/synthetic": true,
+      "/api/session/{sessionID}/fork": true,
+      "/api/session/{sessionID}/interrupt": true,
+      "/api/experimental/session/import": true,
+      "/api/experimental/session/{sessionID}/export": true
+    },
+    "auth_enforced_401": true,
+    "duplicate_titles_allowed": true,
+    "session_list_paginated_limit_1": {
+      "page1_count": 1,
+      "page1_has_next_cursor": true,
+      "page2_count": 1
+    },
+    "message_list_paginated_limit_2": {
+      "page1_count": 2,
+      "page2_with_order_error_status": 400,
+      "page2_without_order_count": 2,
+      "includes_idle_markers": true
+    },
+    "cli_export_matches_http": true,
+    "fork_and_archive": {
+      "patch_archive_status": 204,
+      "default_list_includes_archived_quirk": true,
+      "archived_false_excludes_archived": true,
+      "archived_true_includes_archived": true,
+      "fork_cascaded": false,
+      "subagent_child_cascaded": false,
+      "archived_persisted_after_restart": true,
+      "patch_unarchive_status": 204,
+      "unarchive_clears_timestamp": true,
+      "prompt_after_unarchive_ok": true
+    },
+    "workspace_git_clean": true
+  },
+  "directions": {
+    "codex_to_opencode": {
+      "full_import_http_status": 200,
+      "llm_calls_during_import": 0,
+      "preserves_caller_session_id": true,
+      "duplicate_id_http_conflict_status": 409,
+      "duplicate_id_cli_quirk": {
+        "exit_code": 0,
+        "stderr": "Session already exists"
+      },
+      "duplicate_title_with_fresh_id_cli_ok": true,
+      "child_parent_id_preserved": true,
+      "persisted_after_restart": true,
+      "exact_transcript_match_after_restart": true,
+      "followup_llm_verification": {
+        "llm_calls": 1,
+        "non_system_roles": [
+          "user",
+          "assistant",
+          "user",
+          "assistant",
+          "user"
+        ],
+        "ctrl_alpha_reached_model": true,
+        "ans_alpha_reached_model": true,
+        "ctrl_beta_reached_model": true,
+        "ans_beta_reached_model": true,
+        "code_block_reached_model": true,
+        "unicode_reached_model": true
+      },
+      "synthetic_handoff": {
+        "http_status": 200,
+        "llm_calls_when_resume_false": 0,
+        "visible_in_messages_before_prompt": false,
+        "queued_in_inbox_before_restart": true,
+        "inbox_persisted_after_restart": true,
+        "context_reached_model_after_restart": true,
+        "message_types_after_followup": [
+          "synthetic",
+          "user",
+          "assistant",
+          "idle"
+        ]
+      },
+      "acp_verification": {
+        "protocol_version": 1,
+        "agent_info": {
+          "name": "OpenCode",
+          "version": "2.3.0"
+        },
+        "load_session_supported": true,
+        "session_capabilities": [
+          "additionalDirectories",
+          "close",
+          "delete",
+          "fork",
+          "list",
+          "resume"
+        ],
+        "session_list_count": 4,
+        "imported_session_visible_in_acp": true,
+        "session_load_ok": true,
+        "session_load_replayed_updates": [
+          "user_message_chunk",
+          "agent_message_chunk",
+          "user_message_chunk",
+          "agent_message_chunk",
+          "user_message_chunk",
+          "agent_message_chunk"
+        ],
+        "session_new_ok": true
+      },
+      "workspace_git_clean": true
+    },
+    "opencode_to_codex": {
+      "inject_items_accepted": true,
+      "llm_calls_during_inject": 0,
+      "before_restart": {
+        "in_thread_list": false,
+        "thread_read_turns_count": 0,
+        "turns_list_count": 0,
+        "items_list_count": 0
+      },
+      "after_restart_before_first_turn": {
+        "in_thread_list": false,
+        "thread_read_ok": true,
+        "thread_read_status": "notLoaded",
+        "thread_resume_ok": true,
+        "turns_list_count": 0,
+        "items_list_count": 0
+      },
+      "followup_llm_verification": {
+        "llm_calls": 1,
+        "conversation_roles_reached_model": [
+          "user",
+          "assistant",
+          "user",
+          "assistant",
+          "user"
+        ],
+        "ctrl_alpha_reached_model": true,
+        "ans_alpha_reached_model": true,
+        "ctrl_beta_reached_model": true,
+        "ans_beta_reached_model": true,
+        "code_block_reached_model": true,
+        "unicode_reached_model": true,
+        "in_thread_list_after_first_turn": true,
+        "turns_list_count_after_followup": 1,
+        "items_list_types_after_followup": [
+          "userMessage",
+          "agentMessage"
+        ],
+        "injected_items_visible_in_ui_history_after_followup": false
+      },
+      "workspace_git_clean": true
+    },
+    "agents_ide": {
+      "duplicate_title_unique_constraint_code": "conflict",
+      "optimistic_version_archive_conflict_code": "version_conflict",
+      "archive_hides_from_active_list": true,
+      "restore_clears_archived": true,
+      "codex_to_ide_rapid_add_message_preserves_order": false,
+      "codex_to_ide_monotonic_ts_exact_match": true,
+      "opencode_to_ide_monotonic_ts_exact_match": true,
+      "ide_to_opencode_full_import_ok": true,
+      "ide_to_codex_context_handoff_ok": true,
+      "workspace_git_clean": true
+    }
+  },
+  "capability_matrix": {
+    "codex_to_opencode": {
+      "full_import": "go",
+      "context_handoff": "go",
+      "first_message_draft": "go",
+      "archive_and_restore_source": "go_with_caveats",
+      "notes": "OpenCode POST /api/experimental/session/import preserves roles, order, code blocks, Unicode, restart persistence, ACP visibility, and model context with 0 LLM calls. Caller MUST generate a fresh unique ses_* ID (colliding ID returns HTTP 409; CLI prints stderr but exits 0). Codex source thread/archive+unarchive is reversible across restart; fork/attached-fork did not cascade (subagent cascade unverified)."
+    },
+    "opencode_to_codex": {
+      "full_import": "no-go",
+      "context_handoff": "go_with_caveats",
+      "first_message_draft": "go",
+      "archive_and_restore_source": "go",
+      "notes": "Codex thread/inject_items appends raw Responses API items to model-only history (0 LLM calls, survives restart, reaches model with user/assistant roles on follow-up turn), but injected items NEVER appear in thread/read, thread/turns/list, or thread/items/list, and an inject-only thread is omitted from thread/list until its first real turn completes. OpenCode source PATCH archived=true/false is reversible across restart (note GET /api/session omits filter by default; pass archived=false/true)."
+    },
+    "agents_ide_to_opencode": {
+      "full_import": "go",
+      "context_handoff": "go",
+      "first_message_draft": "go",
+      "archive_and_restore_source": "go",
+      "notes": "Same OpenCode /api/experimental/session/import and /synthetic primitives; Agents IDE archive_chat supports optimistic expected_version + restore."
+    },
+    "opencode_to_agents_ide": {
+      "full_import": "go",
+      "context_handoff": "go",
+      "first_message_draft": "go",
+      "archive_and_restore_source": "go",
+      "notes": "Agents IDE SQLite Chat/Message stores exact roles/order/text when bulk import writes strictly monotonic created_at (naive rapid add_message() can tie on Windows clock ticks and reorder by random UUIDv4 id); uq_chats_project_title requires title suffixing on duplicate titles."
+    },
+    "agents_ide_to_codex": {
+      "full_import": "no-go",
+      "context_handoff": "go_with_caveats",
+      "first_message_draft": "go",
+      "archive_and_restore_source": "go",
+      "notes": "Same Codex thread/inject_items model-only limitation; full transcript remains stored in Agents IDE."
+    },
+    "codex_to_agents_ide": {
+      "full_import": "go",
+      "context_handoff": "go",
+      "first_message_draft": "go",
+      "archive_and_restore_source": "go_with_caveats",
+      "notes": "Paginated Codex thread/turns/list -> Agents IDE SQLite Chat/Message; bulk import MUST use monotonic created_at (or sequence column) and suffix duplicate titles due to uq_chats_project_title."
+    }
+  }
+}

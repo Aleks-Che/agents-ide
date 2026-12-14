@@ -39,6 +39,13 @@ from agents_ide.engine.queue import (
     release_job,
 )
 from agents_ide.engine.runner import build_runner
+from agents_ide.engine.transfer_worker import (
+    TransferClaim,
+    claim_transfer_job,
+)
+from agents_ide.engine.transfer_worker import (
+    dispatch_transfer_once as _dispatch_transfer_job,
+)
 from agents_ide.persistence.database import check_database, create_database, migrate
 from agents_ide.security.secrets import SecretStore
 from agents_ide.worker.processes import ProcessRegistry, ProcessSupervisor
@@ -196,6 +203,20 @@ def run_worker(settings: Settings) -> None:
                             ),
                         )
                         dispatched = True
+                    transfer_claim = claim_transfer_job(factory, worker_id)
+                    if transfer_claim is not None:
+                        tasks.start(
+                            f"transfer-{transfer_claim.job_id}",
+                            partial(
+                                dispatch_transfer_once,
+                                settings,
+                                worker_id,
+                                factory,
+                                stopping,
+                                claim=transfer_claim,
+                            ),
+                        )
+                        dispatched = True
                 # Drain ready work immediately; still check heartbeat and shutdown each turn.
                 if not dispatched:
                     stopping.wait(min(0.25, settings.heartbeat_seconds))
@@ -240,6 +261,36 @@ def dispatch_planning_once(
             claim=claim,
             abort=stopping,
             secret_store=SecretStore(settings.data_dir / "secrets"),
+        )
+        return True
+    finally:
+        if owned_engine is not None:
+            owned_engine.dispose()
+
+
+def dispatch_transfer_once(
+    settings: Settings,
+    worker_id: str,
+    session_factory: sessionmaker[Session] | None = None,
+    stopping: threading.Event | None = None,
+    *,
+    claim: TransferClaim | None = None,
+) -> bool:
+    from agents_ide.operations.maintenance import requested
+
+    if claim is None and requested(settings):
+        return False
+    owned_engine = create_database(settings) if session_factory is None else None
+    factory = session_factory or sessionmaker(bind=owned_engine, expire_on_commit=False)
+    try:
+        claim = claim or claim_transfer_job(factory, worker_id)
+        if claim is None:
+            return False
+        _dispatch_transfer_job(
+            factory,
+            settings.data_dir,
+            claim,
+            stopping=stopping,
         )
         return True
     finally:

@@ -8,6 +8,11 @@ import {
 import { ApiError } from '../../api/client'
 import { bindingsApi } from '../../api/bindings'
 import {
+  nativeChatsApi,
+  type NativeMessageItem,
+  type NativeTurnRecord,
+} from '../../api/native_chats'
+import {
   chatsApi,
   describeError,
   messagesApi,
@@ -16,6 +21,12 @@ import {
   type Message,
   type Project,
 } from '../../api/projects'
+import {
+  SOURCE_KIND_LABELS,
+  TRANSFER_MODE_LABELS,
+  formatTransferTimestamp,
+  type TransferMode,
+} from '../../api/transfers'
 import { ChatRunsList, LaunchRunDialog } from '../runs/LaunchRunDialog'
 import { RunScreen } from '../runs/RunsPanel'
 import { ChatRunProgress } from '../runs/ChatRunProgress'
@@ -29,23 +40,47 @@ import {
   type PlanningJobView,
   type PlanningSource,
 } from '../../api/planning'
+import type {
+  TransferOperationType,
+  TransferWizardRequest,
+} from '../transfers/TransferWizardModal'
+import type { NativeSelectedSession } from './ChatsPanel'
 
-interface ChatViewProps {
+export interface ChatViewProps {
   projectId: string | null
+  projectCwd?: string | null
   chat: Chat | null
+  nativeSession?: NativeSelectedSession | null
   draftText: string
   onDraftChange: (text: string) => void
   onArchived: (id: string) => void
   onOpenTemplates: (templateId?: string) => void
+  onOpenTransfer?: (request: TransferWizardRequest) => void
 }
 
-export function ChatView({
+export function ChatView(props: ChatViewProps) {
+  if (props.nativeSession) {
+    return (
+      <NativeChatView
+        session={props.nativeSession}
+        draftText={props.draftText}
+        onDraftChange={props.onDraftChange}
+        onOpenTransfer={props.onOpenTransfer}
+      />
+    )
+  }
+  return <IdeChatView {...props} />
+}
+
+function IdeChatView({
   projectId,
+  projectCwd,
   chat,
   onArchived,
   draftText,
   onDraftChange,
   onOpenTemplates,
+  onOpenTransfer,
 }: ChatViewProps) {
   const assistance = useAssistance()
   const client = useQueryClient()
@@ -163,6 +198,18 @@ export function ChatView({
     },
   })
 
+  function triggerIdeTransfer(operation: TransferOperationType) {
+    if (!chat || !onOpenTransfer) return
+    onOpenTransfer({
+      initialOperation: operation,
+      sourceKind: 'ide',
+      sourceProfileId: null,
+      sourceProjectId: projectId,
+      sourceCwd: projectValue?.workspace.normalized_path ?? projectCwd ?? null,
+      selectedSessionIds: [chat.id],
+    })
+  }
+
   if (!chat) {
     return (
       <section className="main-pane">
@@ -202,7 +249,7 @@ export function ChatView({
             {formatDateTime(chat.updated_at)}
           </span>
         </div>
-        <div className="actions">
+        <div className="actions chat-header-actions">
           <button
             type="button"
             className="quiet primary"
@@ -236,6 +283,34 @@ export function ChatView({
           >
             Совет моделей
           </button>
+          {onOpenTransfer ? (
+            <>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => triggerIdeTransfer('copy_chat')}
+                disabled={archiveChat.isPending || createMessage.isPending}
+              >
+                Копировать в…
+              </button>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => triggerIdeTransfer('continue_in')}
+                disabled={archiveChat.isPending || createMessage.isPending}
+              >
+                Продолжить в…
+              </button>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => triggerIdeTransfer('move_chat')}
+                disabled={archiveChat.isPending || createMessage.isPending}
+              >
+                Перенести в…
+              </button>
+            </>
+          ) : null}
           <button
             type="button"
             className="quiet danger"
@@ -429,6 +504,466 @@ export function ChatView({
           onClose={() => setOpenRunId(null)}
         />
       ) : null}
+    </section>
+  )
+}
+
+function isTurnActive(status: string | undefined): boolean {
+  if (!status) return false
+  return [
+    'accepted',
+    'queued',
+    'pending',
+    'running',
+    'in_progress',
+    'started',
+  ].includes(status.toLowerCase())
+}
+
+function labelTurnStatus(status: string): string {
+  switch (status.toLowerCase()) {
+    case 'accepted':
+      return 'Запрос принят, агент работает…'
+    case 'queued':
+    case 'pending':
+      return 'В очереди…'
+    case 'running':
+    case 'in_progress':
+    case 'started':
+      return 'Агент формирует ответ…'
+    case 'completed':
+    case 'succeeded':
+    case 'done':
+      return 'Ответ получен'
+    case 'failed':
+    case 'error':
+      return 'Ошибка выполнения'
+    case 'cancelled':
+      return 'Отменено'
+    default:
+      return status
+  }
+}
+
+function formatProvenanceHeading(provenance: Record<string, unknown>): string {
+  const mode = provenance.mode
+  if (mode === 'context_handoff' || mode === 'first_message_draft') {
+    return 'Переданный контекст'
+  }
+  const sourceKind = provenance.source_kind
+  const sourceLabel =
+    sourceKind === 'ide' || sourceKind === 'codex' || sourceKind === 'opencode'
+      ? SOURCE_KIND_LABELS[sourceKind]
+      : null
+  return sourceLabel
+    ? `Скопировано из ${sourceLabel}`
+    : 'Скопировано из другого профиля'
+}
+
+function renderNativeMessageText(item: NativeMessageItem): string {
+  if (item.text && item.text.trim()) return item.text
+  const parts = item.parts ?? []
+  return parts
+    .map((part) => {
+      if (part.type === 'tool_excerpt') {
+        const header = part.tool_name ? `[${part.tool_name}] ` : '[Инструмент] '
+        return `${header}${part.text ?? ''}`.trim()
+      }
+      if (part.type === 'attachment') {
+        return `[Вложение: ${part.filename ?? part.mime_type ?? 'файл'}]`
+      }
+      return part.text ?? ''
+    })
+    .filter(Boolean)
+    .join('\n')
+}
+
+function NativeChatView({
+  session,
+  draftText,
+  onDraftChange,
+  onOpenTransfer,
+}: {
+  session: NativeSelectedSession
+  draftText: string
+  onDraftChange: (text: string) => void
+  onOpenTransfer?: (request: TransferWizardRequest) => void
+}) {
+  const client = useQueryClient()
+  const csrf = useCsrfToken()
+  const listRef = useRef<HTMLOListElement>(null)
+  const [activeTurn, setActiveTurn] = useState<NativeTurnRecord | null>(null)
+  const lastCompletedTurnRef = useRef<string | null>(null)
+
+  const messagesQuery = useInfiniteQuery({
+    queryKey: ['native-messages', session.profileId, session.sessionId],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      nativeChatsApi.listSessionMessages(
+        session.profileId,
+        session.sessionId,
+        { cursor: pageParam, limit: 100 },
+        signal,
+      ),
+    getNextPageParam: (page) =>
+      page.has_more && page.next_cursor ? page.next_cursor : undefined,
+    enabled: Boolean(session.profileId && session.sessionId),
+  })
+
+  const sendTurn = useMutation({
+    mutationFn: (text: string) =>
+      nativeChatsApi.sendTurn(
+        session.profileId,
+        session.sessionId,
+        { text },
+        csrf,
+      ),
+    onSuccess: (turn) => {
+      onDraftChange('')
+      setActiveTurn(turn)
+      void client.invalidateQueries({
+        queryKey: ['native-messages', session.profileId, session.sessionId],
+      })
+      void client.invalidateQueries({ queryKey: ['unified-sessions'] })
+    },
+  })
+
+  const turnPoll = useQuery({
+    queryKey: [
+      'native-turn',
+      session.profileId,
+      session.sessionId,
+      activeTurn?.turn_id ?? '',
+    ],
+    queryFn: ({ signal }) =>
+      nativeChatsApi.getTurn(
+        session.profileId,
+        session.sessionId,
+        activeTurn!.turn_id,
+        signal,
+      ),
+    enabled: Boolean(activeTurn && isTurnActive(activeTurn.status)),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status ?? activeTurn?.status
+      return isTurnActive(status) ? 1500 : false
+    },
+  })
+
+  const displayedTurn = turnPoll.data ?? activeTurn
+
+  useEffect(() => {
+    if (
+      displayedTurn &&
+      !isTurnActive(displayedTurn.status) &&
+      lastCompletedTurnRef.current !==
+        `${displayedTurn.turn_id}:${displayedTurn.status}`
+    ) {
+      lastCompletedTurnRef.current = `${displayedTurn.turn_id}:${displayedTurn.status}`
+      void client.invalidateQueries({
+        queryKey: ['native-messages', session.profileId, session.sessionId],
+      })
+      void client.refetchQueries({
+        queryKey: ['native-messages', session.profileId, session.sessionId],
+      })
+      void client.invalidateQueries({ queryKey: ['unified-sessions'] })
+    }
+  }, [client, displayedTurn, session.profileId, session.sessionId])
+
+  const firstPage = messagesQuery.data?.pages[0]
+  const provenance = firstPage?.provenance ?? session.provenance ?? null
+  const hasProvenance =
+    provenance !== null && Object.keys(provenance).length > 0
+  const savedHistoryMessages = firstPage?.saved_history_messages ?? null
+
+  const allMessages: NativeMessageItem[] = []
+  const seenKeys = new Set<string>()
+  for (const page of messagesQuery.data?.pages ?? []) {
+    for (const msg of page.items ?? []) {
+      const key = msg.external_id ?? `ord:${msg.ordinal}`
+      if (seenKeys.has(key)) continue
+      seenKeys.add(key)
+      allMessages.push(msg)
+    }
+  }
+  allMessages.sort((a, b) => a.ordinal - b.ordinal)
+
+  const lastMessageKey =
+    allMessages.at(-1)?.external_id ?? allMessages.at(-1)?.ordinal
+  useEffect(() => {
+    if (listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight
+    }
+  }, [lastMessageKey])
+
+  function triggerNativeTransfer(operation: TransferOperationType) {
+    if (!onOpenTransfer) return
+    onOpenTransfer({
+      initialOperation: operation,
+      sourceKind: session.sourceKind,
+      sourceProfileId: session.profileId,
+      sourceProjectId: session.externalProjectId,
+      sourceCwd: session.cwd,
+      selectedSessionIds: [session.sessionId],
+    })
+  }
+
+  const provenanceMode =
+    provenance && typeof provenance.mode === 'string'
+      ? (provenance.mode as TransferMode)
+      : null
+  const provenanceSourceKind =
+    provenance &&
+    (provenance.source_kind === 'ide' ||
+      provenance.source_kind === 'codex' ||
+      provenance.source_kind === 'opencode')
+      ? provenance.source_kind
+      : null
+  const provenanceSourceTitle =
+    provenance && typeof provenance.source_title === 'string'
+      ? provenance.source_title
+      : null
+  const provenanceSourceSessionId =
+    provenance && typeof provenance.source_session_id === 'string'
+      ? provenance.source_session_id
+      : null
+
+  return (
+    <section className="main-pane" aria-labelledby="chat-title">
+      <header className="main-header">
+        <div>
+          <span className="eyebrow">
+            {SOURCE_KIND_LABELS[session.sourceKind]}
+            {session.profileName ? ` · ${session.profileName}` : ''}
+          </span>
+          <h2 id="chat-title">{session.title}</h2>
+          <div className="meta meta-wrap">
+            {session.cwd ? (
+              <span className="muted" title={session.cwd}>
+                {session.cwd}
+              </span>
+            ) : null}
+            {session.sessionKind === 'branch' ? (
+              <span className="pill plain">Ветка</span>
+            ) : session.sessionKind === 'service' ? (
+              <span className="pill plain">Служебный</span>
+            ) : null}
+            {session.archived ? (
+              <span className="pill plain">Архив</span>
+            ) : null}
+          </div>
+        </div>
+        <div className="actions chat-header-actions">
+          <button
+            type="button"
+            className="quiet"
+            disabled={messagesQuery.isFetching}
+            onClick={() => void messagesQuery.refetch()}
+          >
+            {messagesQuery.isFetching ? 'Обновляем…' : 'Обновить'}
+          </button>
+          {onOpenTransfer ? (
+            <>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => triggerNativeTransfer('copy_chat')}
+              >
+                Копировать в…
+              </button>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => triggerNativeTransfer('continue_in')}
+              >
+                Продолжить в…
+              </button>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => triggerNativeTransfer('move_chat')}
+              >
+                Перенести в…
+              </button>
+            </>
+          ) : null}
+        </div>
+      </header>
+
+      {hasProvenance ||
+      (savedHistoryMessages && savedHistoryMessages.length > 0) ? (
+        <section
+          className="provenance-banner"
+          aria-label="Происхождение диалога"
+        >
+          <strong>
+            {hasProvenance
+              ? formatProvenanceHeading(provenance)
+              : 'Переданный контекст'}
+          </strong>
+          {hasProvenance ? (
+            <div className="muted">
+              {provenanceSourceKind ? (
+                <>Источник: {SOURCE_KIND_LABELS[provenanceSourceKind]}</>
+              ) : null}
+              {provenanceSourceTitle ? <> · «{provenanceSourceTitle}»</> : null}
+              {!provenanceSourceTitle && provenanceSourceSessionId ? (
+                <>
+                  {' '}
+                  · <code>{provenanceSourceSessionId}</code>
+                </>
+              ) : null}
+              {provenanceMode && TRANSFER_MODE_LABELS[provenanceMode] ? (
+                <> · Режим: {TRANSFER_MODE_LABELS[provenanceMode]}</>
+              ) : null}
+            </div>
+          ) : null}
+          {savedHistoryMessages && savedHistoryMessages.length > 0 ? (
+            <details className="saved-history-details">
+              <summary>
+                Сохранённая в IDE история ({savedHistoryMessages.length})
+              </summary>
+              <ol
+                className="messages saved-history-list"
+                aria-label="Сохранённая в IDE история"
+              >
+                {savedHistoryMessages.map((msg) => (
+                  <li
+                    key={msg.external_id ?? `saved:${msg.ordinal}`}
+                    className={`message role-${msg.role ?? 'user'}`}
+                  >
+                    <header>
+                      <span className="role">
+                        {labelRole(msg.role ?? 'user')}
+                      </span>
+                      <span className="muted">
+                        {formatTransferTimestamp(msg.created_at)}
+                      </span>
+                    </header>
+                    <p>{renderNativeMessageText(msg)}</p>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          ) : null}
+        </section>
+      ) : null}
+
+      {messagesQuery.hasNextPage ? (
+        <button
+          type="button"
+          className="quiet"
+          disabled={messagesQuery.isFetchingNextPage}
+          onClick={() => void messagesQuery.fetchNextPage()}
+        >
+          {messagesQuery.isFetchingNextPage ? 'Загружаем…' : 'Загрузить ещё'}
+        </button>
+      ) : null}
+
+      {messagesQuery.isLoading ? (
+        <p className="panel-empty" role="status">
+          Загружаем сообщения…
+        </p>
+      ) : messagesQuery.error ? (
+        <div className="panel-empty">
+          <p className="error" role="alert">
+            {describeError(messagesQuery.error)}
+          </p>
+          <button
+            type="button"
+            className="quiet"
+            onClick={() => void messagesQuery.refetch()}
+          >
+            Повторить
+          </button>
+        </div>
+      ) : allMessages.length === 0 ? (
+        <p className="panel-empty">
+          Сообщений ещё нет. Отправьте первое сообщение в этот диалог.
+        </p>
+      ) : (
+        <ol ref={listRef} className="messages" aria-label="Сообщения диалога">
+          {allMessages.map((message) => (
+            <li
+              key={message.external_id ?? `ord:${message.ordinal}`}
+              className={`message role-${message.role ?? 'user'}`}
+            >
+              <header>
+                <span className="role">
+                  {labelRole(message.role ?? 'user')}
+                </span>
+                <span className="muted">
+                  {formatTransferTimestamp(message.created_at)}
+                </span>
+              </header>
+              <p>{renderNativeMessageText(message)}</p>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {displayedTurn ? (
+        <div className="probe-summary" role="status" aria-live="polite">
+          <div className="meta">
+            <strong>{labelTurnStatus(displayedTurn.status)}</strong>
+            {isTurnActive(displayedTurn.status) ? (
+              <button
+                type="button"
+                className="quiet"
+                disabled={turnPoll.isFetching}
+                onClick={() => void turnPoll.refetch()}
+              >
+                Проверить статус
+              </button>
+            ) : null}
+          </div>
+          {displayedTurn.assistant_text ? (
+            <p className="native-turn-reply">{displayedTurn.assistant_text}</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      <form
+        className="composer"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!draftText.trim() || sendTurn.isPending) return
+          sendTurn.mutate(draftText.trim())
+        }}
+      >
+        <label htmlFor="message-input" className="muted">
+          Новое сообщение
+        </label>
+        <textarea
+          id="message-input"
+          value={draftText}
+          onChange={(event) => onDraftChange(event.target.value)}
+          placeholder={`Отправить сообщение в ${SOURCE_KIND_LABELS[session.sourceKind]}…`}
+          rows={4}
+          disabled={!csrf || sendTurn.isPending || session.archived}
+        />
+        {sendTurn.error ? (
+          <p className="error" role="alert">
+            {renderMessageError(sendTurn.error)}
+          </p>
+        ) : null}
+        <footer>
+          <span className="muted">
+            Сообщение будет отправлено напрямую в нативную сессию{' '}
+            {SOURCE_KIND_LABELS[session.sourceKind]}.
+          </span>
+          <button
+            type="submit"
+            disabled={
+              sendTurn.isPending ||
+              !draftText.trim() ||
+              !csrf ||
+              session.archived
+            }
+          >
+            {sendTurn.isPending ? 'Отправляем…' : 'Отправить'}
+          </button>
+        </footer>
+      </form>
     </section>
   )
 }

@@ -522,6 +522,12 @@ class HarnessCapabilityReport(ApiOutput):
     auth_methods: list[str] = Field(default_factory=list)
     capabilities: dict[str, Literal["verified", "advertised", "unverified"]]
     detail: str | None = None
+    store_id: str | None = None
+    transfer_capabilities: dict[
+        str, Literal["verified", "advertised", "unsupported", "unverified"]
+    ] = Field(default_factory=dict)
+    transfer_notes: list[str] = Field(default_factory=list)
+    transfer_verified_at: float | None = None
 
 
 def _reject_credentials(value: Any) -> None:

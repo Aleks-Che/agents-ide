@@ -1,3 +1,4 @@
+import { ArrowLeftRight } from 'lucide-react'
 import { Modal } from '../../app/Modal'
 import { assistanceZone } from '../assistance/targets'
 import { EditorError } from '../settings/EditorError'
@@ -9,7 +10,15 @@ import {
 import { ContextMenu } from '../../app/ContextMenu'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
+import {
+  nativeChatsApi,
+  type SourceFilter,
+  type UnifiedProjectItem,
+  type UnifiedProjectSource,
+} from '../../api/native_chats'
 import { describeError, projectsApi, type Project } from '../../api/projects'
+import type { HarnessProfile } from '../../api/settings'
+import { SOURCE_KIND_LABELS } from '../../api/transfers'
 import {
   probeWorkspace,
   summariseProbe,
@@ -19,36 +28,209 @@ import { basename, formatDateTime, shortHash } from '../../app/format'
 import { useCsrfToken } from '../../app/session'
 import type { SidebarActivity } from '../../api/activity'
 import { ActivityIndicators } from '../../app/ActivityIndicators'
+import type {
+  TransferOperationType,
+  TransferSourceOption,
+  TransferWizardRequest,
+} from '../transfers/TransferWizardModal'
 
 interface ProjectMenuTarget extends ContextMenuTarget {
   project: Project
 }
 
-interface ProjectsPanelProps {
+interface UnifiedProjectMenuTarget extends ContextMenuTarget {
+  project: UnifiedProjectItem
+}
+
+const SOURCE_FILTER_OPTIONS: Array<{ value: SourceFilter; label: string }> = [
+  { value: 'ide', label: 'Agents IDE' },
+  { value: 'codex', label: 'Codex' },
+  { value: 'opencode', label: 'OpenCode' },
+  { value: 'all', label: 'Все' },
+]
+
+function formatCatalogWarning(warning: Record<string, unknown>): string {
+  const message =
+    typeof warning.message === 'string' && warning.message.trim()
+      ? warning.message.trim()
+      : typeof warning.detail === 'string' && warning.detail.trim()
+        ? warning.detail.trim()
+        : typeof warning.reason === 'string' && warning.reason.trim()
+          ? warning.reason.trim()
+          : 'Часть профилей временно недоступна.'
+  const profileName =
+    typeof warning.profile_name === 'string' && warning.profile_name.trim()
+      ? warning.profile_name.trim()
+      : null
+  return profileName ? `${profileName}: ${message}` : message
+}
+
+function sourceBadgeLabel(
+  source: UnifiedProjectSource,
+  multiProfileKinds: Set<string>,
+): string {
+  if (source.source_kind === 'ide') return 'IDE'
+  const base = SOURCE_KIND_LABELS[source.source_kind]
+  if (multiProfileKinds.has(source.source_kind) && source.profile_name) {
+    return `${base} · ${source.profile_name}`
+  }
+  return base
+}
+
+function buildAvailableSources(
+  item: UnifiedProjectItem,
+  sourceFilter: SourceFilter,
+  profileId: string | null,
+): TransferSourceOption[] {
+  const seen = new Set<string>()
+  const options: TransferSourceOption[] = []
+  for (const src of item.sources ?? []) {
+    if (sourceFilter !== 'all' && src.source_kind !== sourceFilter) continue
+    if (profileId && (src.profile_id ?? null) !== profileId) continue
+    const key = `${src.source_kind}:${src.profile_id ?? ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const label =
+      src.source_kind === 'ide'
+        ? SOURCE_KIND_LABELS.ide
+        : src.profile_name
+          ? `${src.profile_name} (${SOURCE_KIND_LABELS[src.source_kind]})`
+          : SOURCE_KIND_LABELS[src.source_kind]
+    options.push({
+      sourceKind: src.source_kind,
+      profileId: src.profile_id ?? null,
+      label,
+      projectId:
+        src.source_kind === 'ide'
+          ? (item.local_project_id ?? null)
+          : (src.external_project_id ?? null),
+      bindingId: src.binding_id ?? null,
+      cwd: item.canonical_path,
+    })
+  }
+  return options
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function buildUnifiedTransferRequest(
+  item: UnifiedProjectItem,
+  operation: TransferOperationType,
+  sourceFilter: SourceFilter,
+  profileId: string | null,
+): TransferWizardRequest {
+  const availableSources = buildAvailableSources(item, sourceFilter, profileId)
+  if (sourceFilter === 'all' || availableSources.length > 1) {
+    return {
+      initialOperation: operation,
+      sourceKind: 'all',
+      sourceProjectId: null,
+      sourceCwd: item.canonical_path,
+      availableSources,
+    }
+  }
+  if (availableSources.length === 1) {
+    const only = availableSources[0]
+    return {
+      initialOperation: operation,
+      sourceKind: only.sourceKind,
+      sourceProfileId: only.profileId,
+      sourceProjectId: only.projectId ?? null,
+      sourceCwd: only.cwd ?? item.canonical_path,
+      availableSources,
+    }
+  }
+  const matchedSource = (item.sources ?? []).find(
+    (src) =>
+      src.source_kind === sourceFilter &&
+      (!profileId || (src.profile_id ?? null) === profileId),
+  )
+  return {
+    initialOperation: operation,
+    sourceKind: sourceFilter,
+    sourceProfileId: profileId,
+    sourceProjectId:
+      sourceFilter === 'ide'
+        ? (item.local_project_id ?? null)
+        : (matchedSource?.external_project_id ?? null),
+    sourceCwd: item.canonical_path,
+    availableSources,
+  }
+}
+
+export interface ProjectsPanelProps {
   activity: SidebarActivity['projects']
+  sourceFilter: SourceFilter
+  onSourceFilterChange: (filter: SourceFilter) => void
+  selectedProfileId: string | null
+  onSelectedProfileIdChange: (profileId: string | null) => void
+  harnesses: HarnessProfile[]
   selectedId: string | null
+  selectedUnifiedId: string | null
   onSelect: (project: Project) => void
+  onSelectUnified: (project: UnifiedProjectItem) => void
   onRenamed: (project: Project) => void
   onRemoved: (projectId: string) => void
+  onOpenTransfer: (request: TransferWizardRequest) => void
+  onOpenTransferJournal: () => void
 }
 
 export function ProjectsPanel({
   activity,
+  sourceFilter,
+  onSourceFilterChange,
+  selectedProfileId,
+  onSelectedProfileIdChange,
+  harnesses,
   selectedId,
+  selectedUnifiedId,
   onSelect,
+  onSelectUnified,
   onRenamed,
   onRemoved,
+  onOpenTransfer,
+  onOpenTransferJournal,
 }: ProjectsPanelProps) {
   const client = useQueryClient()
   const csrf = useCsrfToken()
   const [createOpen, setCreateOpen] = useState(false)
   const [editing, setEditing] = useState<Project | null>(null)
   const [menu, setMenu] = useState<ProjectMenuTarget | null>(null)
+  const [unifiedMenu, setUnifiedMenu] =
+    useState<UnifiedProjectMenuTarget | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
+  const closeUnifiedMenu = useCallback(() => setUnifiedMenu(null), [])
+
   const projects = useQuery({
     queryKey: ['projects', { includeArchived: false }],
     queryFn: () => projectsApi.list({ includeArchived: false }),
+    enabled: sourceFilter === 'ide',
   })
+
+  const matchingProfiles =
+    sourceFilter === 'codex' || sourceFilter === 'opencode'
+      ? harnesses.filter(
+          (profile) =>
+            !profile.archived && profile.harness_kind === sourceFilter,
+        )
+      : []
+
+  const activeProfileFilter =
+    (sourceFilter === 'codex' || sourceFilter === 'opencode') &&
+    selectedProfileId &&
+    matchingProfiles.some((profile) => profile.id === selectedProfileId)
+      ? selectedProfileId
+      : null
+
+  const unifiedProjects = useQuery({
+    queryKey: ['unified-projects', sourceFilter, activeProfileFilter],
+    queryFn: ({ signal }) =>
+      nativeChatsApi.listUnifiedProjects(
+        { sourceFilter, profileId: activeProfileFilter },
+        signal,
+      ),
+    enabled: sourceFilter !== 'ide',
+  })
+
   const remove = useMutation({
     mutationFn: (project: Project) =>
       projectsApi.archive(
@@ -62,6 +244,7 @@ export function ProjectsPanel({
         (previous = []) => previous.filter((item) => item.id !== removed.id),
       )
       void client.invalidateQueries({ queryKey: ['projects'] })
+      void client.invalidateQueries({ queryKey: ['unified-projects'] })
       onRemoved(removed.id)
     },
     onError: () => {
@@ -69,34 +252,106 @@ export function ProjectsPanel({
     },
   })
 
+  const multiProfileKinds = new Set<string>()
+  const countsByKind = new Map<string, number>()
+  for (const profile of harnesses) {
+    if (profile.archived) continue
+    const next = (countsByKind.get(profile.harness_kind) ?? 0) + 1
+    countsByKind.set(profile.harness_kind, next)
+    if (next > 1) multiProfileKinds.add(profile.harness_kind)
+  }
+
   return (
     <section className="panel" aria-labelledby="projects-heading">
       <header className="panel-header">
         <span className="section-label" id="projects-heading">
           Проекты
         </span>
-        <button
-          type="button"
-          className="quiet"
-          onClick={() => setCreateOpen(true)}
-          aria-label="Новый проект"
-        >
-          + Новый
-        </button>
+        <div className="panel-header-actions">
+          <button
+            type="button"
+            className="quiet icon-button"
+            onClick={onOpenTransferJournal}
+            aria-label="Журнал переносов"
+            title="Журнал переносов"
+          >
+            <ArrowLeftRight size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="quiet"
+            onClick={() => setCreateOpen(true)}
+            aria-label="Новый проект"
+          >
+            + Новый
+          </button>
+        </div>
       </header>
-      <ProjectsList
-        activity={activity}
-        projects={projects.data ?? []}
-        loading={projects.isLoading}
-        error={projects.error ? describeError(projects.error) : null}
-        selectedId={selectedId}
-        onSelect={onSelect}
-        onContextMenu={(target) => {
-          if (!remove.isPending) remove.reset()
-          setMenu(target)
-        }}
-        onRetry={() => void projects.refetch()}
-      />
+      <div
+        className="source-switcher"
+        role="group"
+        aria-label="Источник проектов"
+      >
+        {SOURCE_FILTER_OPTIONS.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            className={`source-switcher-btn${sourceFilter === option.value ? ' selected' : ''}`}
+            aria-pressed={sourceFilter === option.value}
+            onClick={() => onSourceFilterChange(option.value)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      {matchingProfiles.length > 1 ? (
+        <div className="panel-profile-filter">
+          <select
+            aria-label="Профиль источника"
+            value={activeProfileFilter ?? ''}
+            onChange={(event) =>
+              onSelectedProfileIdChange(event.target.value || null)
+            }
+          >
+            <option value="">Все профили ({matchingProfiles.length})</option>
+            {matchingProfiles.map((profile) => (
+              <option key={profile.id} value={profile.id}>
+                {profile.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+      {sourceFilter === 'ide' ? (
+        <ProjectsList
+          activity={activity}
+          projects={projects.data ?? []}
+          loading={projects.isLoading}
+          error={projects.error ? describeError(projects.error) : null}
+          selectedId={selectedId}
+          onSelect={onSelect}
+          onContextMenu={(target) => {
+            if (!remove.isPending) remove.reset()
+            setMenu(target)
+          }}
+          onRetry={() => void projects.refetch()}
+        />
+      ) : (
+        <UnifiedProjectsList
+          sourceFilter={sourceFilter}
+          items={unifiedProjects.data?.items ?? []}
+          warnings={unifiedProjects.data?.warnings ?? []}
+          loading={unifiedProjects.isLoading}
+          error={
+            unifiedProjects.error ? describeError(unifiedProjects.error) : null
+          }
+          selectedId={selectedUnifiedId}
+          multiProfileKinds={multiProfileKinds}
+          onSelect={onSelectUnified}
+          onContextMenu={(target) => setUnifiedMenu(target)}
+          onRetry={() => void unifiedProjects.refetch()}
+        />
+      )}
       {menu ? (
         <ContextMenu
           target={menu}
@@ -113,6 +368,61 @@ export function ProjectsPanel({
               disabled: remove.isPending || !csrf,
               danger: true,
               title: 'Файлы проекта на диске сохранятся',
+            },
+            {
+              label: 'Копировать проект в…',
+              onSelect: () =>
+                onOpenTransfer({
+                  initialOperation: 'copy_project',
+                  sourceKind: 'ide',
+                  sourceProfileId: null,
+                  sourceProjectId: menu.project.id,
+                  sourceCwd: menu.project.workspace.normalized_path,
+                }),
+            },
+            {
+              label: 'Перенести проект в…',
+              onSelect: () =>
+                onOpenTransfer({
+                  initialOperation: 'move_project',
+                  sourceKind: 'ide',
+                  sourceProfileId: null,
+                  sourceProjectId: menu.project.id,
+                  sourceCwd: menu.project.workspace.normalized_path,
+                }),
+            },
+          ]}
+        />
+      ) : null}
+      {unifiedMenu ? (
+        <ContextMenu
+          target={unifiedMenu}
+          label={`Действия с проектом «${unifiedMenu.project.name}»`}
+          onClose={closeUnifiedMenu}
+          items={[
+            {
+              label: 'Копировать проект в…',
+              onSelect: () =>
+                onOpenTransfer(
+                  buildUnifiedTransferRequest(
+                    unifiedMenu.project,
+                    'copy_project',
+                    sourceFilter,
+                    activeProfileFilter,
+                  ),
+                ),
+            },
+            {
+              label: 'Перенести проект в…',
+              onSelect: () =>
+                onOpenTransfer(
+                  buildUnifiedTransferRequest(
+                    unifiedMenu.project,
+                    'move_project',
+                    sourceFilter,
+                    activeProfileFilter,
+                  ),
+                ),
             },
           ]}
         />
@@ -145,6 +455,7 @@ export function ProjectsPanel({
                 ),
             )
             void client.invalidateQueries({ queryKey: ['projects'] })
+            void client.invalidateQueries({ queryKey: ['unified-projects'] })
             onRenamed(updated)
           }}
         />
@@ -155,11 +466,147 @@ export function ProjectsPanel({
           onCreated={(created) => {
             setCreateOpen(false)
             void client.invalidateQueries({ queryKey: ['projects'] })
+            void client.invalidateQueries({ queryKey: ['unified-projects'] })
+            if (sourceFilter !== 'ide') {
+              onSourceFilterChange('ide')
+            }
             onSelect(created)
           }}
         />
       ) : null}
     </section>
+  )
+}
+
+interface UnifiedProjectsListProps {
+  sourceFilter: SourceFilter
+  items: UnifiedProjectItem[]
+  warnings: Array<Record<string, unknown>>
+  loading: boolean
+  error: string | null
+  selectedId: string | null
+  multiProfileKinds: Set<string>
+  onSelect: (project: UnifiedProjectItem) => void
+  onContextMenu: (target: UnifiedProjectMenuTarget) => void
+  onRetry: () => void
+}
+
+function UnifiedProjectsList({
+  sourceFilter,
+  items,
+  warnings,
+  loading,
+  error,
+  selectedId,
+  multiProfileKinds,
+  onSelect,
+  onContextMenu,
+  onRetry,
+}: UnifiedProjectsListProps) {
+  if (loading) {
+    return (
+      <p className="panel-empty" role="status">
+        Загружаем проекты…
+      </p>
+    )
+  }
+  if (error) {
+    return (
+      <div className="panel-empty">
+        <p className="error">{error}</p>
+        <button type="button" className="quiet" onClick={onRetry}>
+          Повторить
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      {warnings.length > 0 ? (
+        <div className="panel-warning" role="status">
+          {warnings.map((warning, index) => (
+            <p key={index}>{formatCatalogWarning(warning)}</p>
+          ))}
+        </div>
+      ) : null}
+      {items.length === 0 ? (
+        <p className="panel-empty">
+          {sourceFilter === 'all'
+            ? 'Проектов пока нет ни в одном источнике.'
+            : `Проектов ${SOURCE_KIND_LABELS[sourceFilter as 'codex' | 'opencode']} пока не найдено.`}
+        </p>
+      ) : (
+        <ul className="panel-list" role="listbox" aria-label="Проекты">
+          {items.map((item) => {
+            const selected = item.id === selectedId
+            const sources = item.sources ?? []
+            const hasIdeOnlyBinding = sources.some(
+              (src) => src.binding_status === 'ide_only_until_first_message',
+            )
+            const dedupBadges: Array<{
+              key: string
+              kind: string
+              label: string
+            }> = []
+            const seenBadges = new Set<string>()
+            for (const src of sources) {
+              const label = sourceBadgeLabel(src, multiProfileKinds)
+              const key = `${src.source_kind}:${label}`
+              if (seenBadges.has(key)) continue
+              seenBadges.add(key)
+              dedupBadges.push({ key, kind: src.source_kind, label })
+            }
+            return (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  className={`panel-item${selected ? ' selected' : ''}`}
+                  onClick={() => onSelect(item)}
+                  {...contextMenuHandlers((target) =>
+                    onContextMenu({ ...target, project: item }),
+                  )}
+                >
+                  <span className="panel-item-title">
+                    <strong>{item.name}</strong>
+                  </span>
+                  <span className="muted" title={item.canonical_path}>
+                    {basename(item.canonical_path) || item.canonical_path}
+                  </span>
+                  <span className="meta meta-wrap">
+                    {sourceFilter === 'all' || dedupBadges.length > 1 ? (
+                      dedupBadges.map((badge) => (
+                        <span
+                          key={badge.key}
+                          className={`pill source-badge source-badge-${badge.kind}`}
+                        >
+                          {badge.label}
+                        </span>
+                      ))
+                    ) : item.workspace?.git_root ||
+                      item.workspace?.git_branch ? (
+                      <span className="pill" aria-label="Git репозиторий">
+                        Git · {item.workspace.git_branch ?? 'локальный'}
+                        {item.workspace.git_dirty ? ' · правки' : ''}
+                      </span>
+                    ) : (
+                      <span className="pill plain">Каталог</span>
+                    )}
+                    {hasIdeOnlyBinding ? (
+                      <span className="pill plain">
+                        Только в IDE до первого сообщения
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </>
   )
 }
 

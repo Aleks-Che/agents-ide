@@ -22,6 +22,7 @@ from starlette.exceptions import HTTPException
 from agents_ide import __version__
 from agents_ide.api.assistance import router as assistance_router
 from agents_ide.api.domain import router as domain_router
+from agents_ide.api.transfers import router as transfers_router
 from agents_ide.config import Settings
 from agents_ide.errors import AppError
 from agents_ide.persistence.database import check_database, create_database, migrate
@@ -201,6 +202,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(domain_router, dependencies=[Depends(current_session)])
     app.include_router(assistance_router, dependencies=[Depends(current_session)])
+    app.include_router(transfers_router, dependencies=[Depends(current_session)])
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

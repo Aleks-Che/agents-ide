@@ -25,8 +25,12 @@ from agents_ide.persistence.models import (
     RunEvent,
     StepAttempt,
     StepExecution,
+    TranscriptSnapshot,
+    TransferItem,
+    TransferPreview,
 )
 from agents_ide.security.filesystem import atomic_write
+from agents_ide.security.transfer_blobs import TransferBlobStore
 from agents_ide.services.transactions import begin_write
 
 DETAIL_TYPES = (
@@ -244,7 +248,97 @@ def collect_garbage(factory: sessionmaker[Session], *, now: float | None = None)
             artifact.body_json = None
             artifact.purged_at = now
         session.commit()
+    transfer_gc = collect_transfer_garbage(factory, now=now)
+    purged_bytes += transfer_gc["blob_bytes_purged"]
     return {"events_removed": removed_events, "artifact_bytes_purged": purged_bytes}
+
+
+def collect_transfer_garbage(
+    factory: sessionmaker[Session], *, now: float | None = None
+) -> dict[str, int]:
+    """Expire temporary transfer snapshots and unconsumed previews; unlink blobs outside DB lock."""
+    current = time.time() if now is None else now
+    blobs_to_delete: list[tuple[str, int]] = []
+    snapshots_expired = 0
+    previews_deleted = 0
+    blob_bytes_purged = 0
+    data_dir = None
+
+    with factory() as session:
+        begin_write(session)
+        settings = settings_for(session)
+        data_dir = settings.data_dir
+        expired_snapshots = list(
+            session.scalars(
+                select(TranscriptSnapshot)
+                .where(
+                    TranscriptSnapshot.expires_at.isnot(None),
+                    TranscriptSnapshot.expires_at <= current,
+                    TranscriptSnapshot.deleted_at.is_(None),
+                )
+                .limit(500)
+            )
+        )
+        candidate_refs: dict[str, int] = {}
+        for snapshot in expired_snapshots:
+            snapshot.deleted_at = current
+            snapshot.updated_at = current
+            candidate_refs[snapshot.blob_ref] = (
+                candidate_refs.get(snapshot.blob_ref, 0) + snapshot.byte_size
+            )
+        snapshots_expired = len(expired_snapshots)
+
+        if candidate_refs:
+            session.flush()
+            still_referenced = set(
+                session.scalars(
+                    select(TranscriptSnapshot.blob_ref).where(
+                        TranscriptSnapshot.deleted_at.is_(None),
+                        TranscriptSnapshot.blob_ref.in_(candidate_refs.keys()),
+                    )
+                )
+            ) | {
+                ref
+                for ref in session.scalars(
+                    select(TransferItem.draft_text_blob_ref).where(
+                        TransferItem.draft_text_blob_ref.in_(candidate_refs.keys())
+                    )
+                )
+                if ref is not None
+            }
+            for ref, size in candidate_refs.items():
+                if ref not in still_referenced:
+                    blobs_to_delete.append((ref, size))
+
+        expired_preview_ids = list(
+            session.scalars(
+                select(TransferPreview.id)
+                .where(
+                    TransferPreview.expires_at <= current,
+                    TransferPreview.consumed_by_job_id.is_(None),
+                )
+                .limit(500)
+            )
+        )
+        if expired_preview_ids:
+            session.execute(
+                delete(TransferPreview).where(TransferPreview.id.in_(expired_preview_ids))
+            )
+            previews_deleted = len(expired_preview_ids)
+        session.commit()
+
+    if data_dir is not None and blobs_to_delete:
+        blob_store = TransferBlobStore.for_data_dir(data_dir)
+        for ref, size in blobs_to_delete:
+            with suppress(AppError, OSError):
+                if blob_store.delete(ref):
+                    blob_bytes_purged += size
+
+    return {
+        "snapshots_expired": snapshots_expired,
+        "previews_deleted": previews_deleted,
+        "blob_bytes_purged": blob_bytes_purged,
+    }
 
 
 def set_pin(session: Session, run_id: str, pinned: bool) -> dict[str, Any]:
