@@ -1,0 +1,1404 @@
+{
+  "observed_at": "2026-12-14T05:27:32.415949+00:00",
+  "fixture_version": 1,
+  "stage": "antigravity_stage0",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "python": "3.12.7",
+  "external_model_calls": 0,
+  "external_network_calls": 0,
+  "antigravity_cli": {
+    "found": true,
+    "on_path": false,
+    "binary_path": "<USERPROFILE>\\.gemini\\bin\\agy.exe",
+    "version": "1.5.16",
+    "version_json": {
+      "schemaVersion": 1,
+      "version": "1.5.16"
+    },
+    "top_level_flags": [
+      "--add-dir",
+      "--agent",
+      "-c",
+      "--continue",
+      "--conversation",
+      "--dangerously-skip-permissions",
+      "--disable-slash-commands",
+      "--effort",
+      "-i",
+      "--input-format",
+      "--json-schema",
+      "--log-file",
+      "--mode",
+      "--model",
+      "--new-project",
+      "--output-format",
+      "-p",
+      "--print",
+      "--print-timeout",
+      "--project",
+      "--prompt",
+      "--prompt-interactive",
+      "-r",
+      "--remote-agent",
+      "--remote-control",
+      "--resume",
+      "--sandbox",
+      "--settings"
+    ],
+    "subcommands": {
+      "acp": "Start the Agent Client Protocol (ACP) stdio server",
+      "agent": "List available agents",
+      "agents": "List available agents",
+      "changelog": "Show changelog and release notes",
+      "help": "Show help for subcommands",
+      "install": "Configure environment paths and shell settings",
+      "mcp": "Manage MCP servers (add, remove, list, enable, disable)",
+      "mic-serve": "Serve this machine's microphone to a CLI on another host",
+      "models": "List available models",
+      "plugin": "Manage plugins (install, uninstall, list, enable, disable)",
+      "plugins": "Alias for plugin",
+      "remote-control": "Manage the remote-control background daemon (start, status, stop)",
+      "update": "Update CLI"
+    },
+    "resume_is_top_level_flag_not_subcommand": true,
+    "acp_flags": [
+      "--add-dir",
+      "--agent",
+      "--app-data-dir",
+      "--app_data_dir",
+      "--cli_dir_name",
+      "--cli_log_file",
+      "--cloud_code_endpoint",
+      "--dangerously-skip-permissions",
+      "--disable-telemetry",
+      "--disable_telemetry",
+      "--gemini-dir",
+      "--gemini_dir",
+      "-h",
+      "--help",
+      "--ide-mcp-port",
+      "--ide_mcp_port",
+      "--include-default-customizations",
+      "--is_google3_workspace",
+      "--is_google_internal",
+      "--log-file",
+      "--login",
+      "--override_user_agent_name",
+      "--process-per-session",
+      "--sandbox",
+      "--stdio",
+      "--use_stubby_auth",
+      "--worker"
+    ],
+    "acp_probe": {
+      "isolated_offline": true,
+      "isolation_flags": [
+        "--stdio",
+        "--gemini-dir <TEMP>/gemini_isolated",
+        "--app-data-dir antigravity-cli",
+        "--cloud_code_endpoint http://127.0.0.1:1",
+        "--disable-telemetry"
+      ],
+      "run1_exit_code": 0,
+      "run1_stderr_lines": 0,
+      "run2_exit_code": 0,
+      "run2_stderr_lines": 0,
+      "initialize_ok": true,
+      "protocol_version": 1,
+      "agent_info": {
+        "name": "Antigravity ACP Server",
+        "version": "1.5.16"
+      },
+      "agent_capabilities": {
+        "loadSession": true,
+        "load_session": true,
+        "promptCapabilities": {
+          "image": true,
+          "audio": false,
+          "embeddedContext": true
+        },
+        "sessionCapabilities": {
+          "resume": {},
+          "close": {},
+          "load": {},
+          "list": {},
+          "additionalDirectories": {}
+        },
+        "session_capabilities": {
+          "resume": {},
+          "close": {},
+          "load": {},
+          "list": {},
+          "additionalDirectories": {}
+        },
+        "auth": {
+          "logout": {}
+        },
+        "_meta": {
+          "antigravity": {
+            "tier": true,
+            "systemPrompt": {
+              "append": true
+            }
+          }
+        }
+      },
+      "auth_methods": [
+        {
+          "id": "oauth-personal",
+          "name": "Log in with Google",
+          "description": "Log in with your Google account"
+        },
+        {
+          "id": "oauth-business",
+          "name": "Log in with Gemini Enterprise",
+          "description": "Log in with your Gemini Enterprise account"
+        },
+        {
+          "id": "gemini-api-key",
+          "name": "Gemini API key",
+          "description": "Use an API key with Gemini Developer API"
+        },
+        {
+          "id": "agent-platform",
+          "name": "Gemini Enterprise Agent Platform",
+          "description": "Use Gemini Enterprise Agent Platform (formerly Vertex AI) with Application Default Credentials"
+        }
+      ],
+      "session_list_initial_count": 0,
+      "session_new_ok": true,
+      "session_new_modes": [
+        "default",
+        "accept-edits",
+        "plan"
+      ],
+      "session_new_config_option_ids": [
+        "mode"
+      ],
+      "session_new_offline_model_count": 0,
+      "session_new_created_summary_rows": 1,
+      "session_list_after_new_cwd_count": 0,
+      "session_list_after_new_all_count": 0,
+      "session_list_hides_empty_session": true,
+      "session_set_mode_ok": true,
+      "session_set_config_option_ok": true,
+      "session_close_ok": true,
+      "unsupported_methods": {
+        "session/fork": {
+          "code": -32601,
+          "message": "Method not found: session/fork"
+        },
+        "session/delete": {
+          "code": -32601,
+          "message": "Method not found: session/delete"
+        },
+        "session/archive": {
+          "code": -32601,
+          "message": "Method not found: session/archive"
+        }
+      },
+      "after_restart": {
+        "session_list_count": 0,
+        "session_load_missing_error": {
+          "code": -32002,
+          "message": "Session not found: 00000000-0000-0000-0000-000000000000"
+        },
+        "session_load_existing_ok": true,
+        "session_resume_existing_ok": true
+      },
+      "isolated_sqlite_schema": {
+        "conversation_summaries_db": {
+          "pragmas": {
+            "journal_mode": "wal",
+            "user_version": 3,
+            "schema_version": 3,
+            "page_size": 4096,
+            "encoding": "UTF-8"
+          },
+          "tables": {
+            "conversation_summaries": {
+              "columns": [
+                {
+                  "name": "conversation_id",
+                  "type": "TEXT",
+                  "notnull": false,
+                  "pk": 1
+                },
+                {
+                  "name": "title",
+                  "type": "TEXT",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "preview",
+                  "type": "TEXT",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "step_count",
+                  "type": "INTEGER",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "last_modified_time",
+                  "type": "datetime",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "workspace_uris",
+                  "type": "TEXT",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "status",
+                  "type": "TEXT",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "source",
+                  "type": "TEXT",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "project_id",
+                  "type": "TEXT",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "agent_name",
+                  "type": "TEXT",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "parent_conversation_id",
+                  "type": "TEXT",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "nesting_depth",
+                  "type": "INTEGER",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "battle_id",
+                  "type": "TEXT",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "winning_conversation_id",
+                  "type": "TEXT",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "not_fully_idle",
+                  "type": "numeric",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "killed",
+                  "type": "numeric",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "last_user_input_time",
+                  "type": "datetime",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "last_user_input_step_index",
+                  "type": "INTEGER",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "app_data_dir",
+                  "type": "TEXT",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "raw_summary",
+                  "type": "BLOB",
+                  "notnull": false,
+                  "pk": 0
+                },
+                {
+                  "name": "group_id",
+                  "type": "TEXT",
+                  "notnull": true,
+                  "pk": 0
+                }
+              ]
+            }
+          },
+          "indexes": [
+            {
+              "name": "idx_conversation_summaries_last_modified_time",
+              "table": "conversation_summaries"
+            },
+            {
+              "name": "idx_conversation_summaries_last_user_input_time",
+              "table": "conversation_summaries"
+            }
+          ]
+        },
+        "conversation_transcript_db": {
+          "pragmas": {
+            "journal_mode": "wal",
+            "user_version": 1,
+            "schema_version": 9,
+            "page_size": 32768,
+            "encoding": "UTF-8"
+          },
+          "tables": {
+            "battle_mode_infos": {
+              "columns": [
+                {
+                  "name": "idx",
+                  "type": "INTEGER",
+                  "notnull": false,
+                  "pk": 1
+                },
+                {
+                  "name": "data",
+                  "type": "BLOB",
+                  "notnull": false,
+                  "pk": 0
+                }
+              ]
+            },
+            "executor_metadata": {
+              "columns": [
+                {
+                  "name": "idx",
+                  "type": "INTEGER",
+                  "notnull": false,
+                  "pk": 1
+                },
+                {
+                  "name": "data",
+                  "type": "BLOB",
+                  "notnull": false,
+                  "pk": 0
+                }
+              ]
+            },
+            "gen_metadata": {
+              "columns": [
+                {
+                  "name": "idx",
+                  "type": "INTEGER",
+                  "notnull": false,
+                  "pk": 1
+                },
+                {
+                  "name": "data",
+                  "type": "BLOB",
+                  "notnull": false,
+                  "pk": 0
+                },
+                {
+                  "name": "size",
+                  "type": "INTEGER",
+                  "notnull": true,
+                  "pk": 0
+                }
+              ]
+            },
+            "parent_references": {
+              "columns": [
+                {
+                  "name": "idx",
+                  "type": "INTEGER",
+                  "notnull": false,
+                  "pk": 1
+                },
+                {
+                  "name": "data",
+                  "type": "BLOB",
+                  "notnull": false,
+                  "pk": 0
+                }
+              ]
+            },
+            "steps": {
+              "columns": [
+                {
+                  "name": "idx",
+                  "type": "INTEGER",
+                  "notnull": false,
+                  "pk": 1
+                },
+                {
+                  "name": "step_type",
+                  "type": "INTEGER",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "status",
+                  "type": "INTEGER",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "has_subtrajectory",
+                  "type": "numeric",
+                  "notnull": true,
+                  "pk": 0
+                },
+                {
+                  "name": "metadata",
+                  "type": "BLOB",
+                  "notnull": false,
+                  "pk": 0
+                },
+                {
+                  "name": "error_details",
+                  "type": "BLOB",
+                  "notnull": false,
+                  "pk": 0
+                },
+                {
+                  "name": "permissions",
+                  "type": "BLOB",
+                  "notnull": false,
+                  "pk": 0
+                },
+                {
+                  "name": "task_details",
+                  "type": "BLOB",
+                  "notnull": false,
+                  "pk": 0
+                },
+                {
+                  "name": "render_info",
+                  "type": "BLOB",
+                  "notnull": false,
+                  "pk": 0
+                },
+                {
+                  "name": "step_payload",
+                  "type": "BLOB",
+                  "notnull": false,
+                  "pk": 0
+                },
+                {
+                  "name": "step_format",
+                  "type": "INTEGER",
+                  "notnull": true,
+                  "pk": 0
+                }
+              ]
+            },
+            "trajectory_meta": {
+              "columns": [
+                {
+                  "name": "trajectory_id",
+                  "type": "TEXT",
+                  "notnull": false,
+                  "pk": 1
+                },
+                {
+                  "name": "cascade_id",
+                  "type": "TEXT",
+                  "notnull": false,
+                  "pk": 0
+                },
+                {
+                  "name": "trajectory_type",
+                  "type": "INTEGER",
+                  "notnull": false,
+                  "pk": 0
+                },
+                {
+                  "name": "source",
+                  "type": "INTEGER",
+                  "notnull": false,
+                  "pk": 0
+                }
+              ]
+            },
+            "trajectory_metadata_blob": {
+              "columns": [
+                {
+                  "name": "id",
+                  "type": "TEXT",
+                  "notnull": false,
+                  "pk": 1
+                },
+                {
+                  "name": "data",
+                  "type": "BLOB",
+                  "notnull": false,
+                  "pk": 0
+                }
+              ]
+            }
+          },
+          "indexes": [
+            {
+              "name": "idx_steps_status",
+              "table": "steps"
+            },
+            {
+              "name": "idx_steps_step_type",
+              "table": "steps"
+            }
+          ]
+        }
+      },
+      "workspace_clean": true
+    }
+  },
+  "antigravity_app": {
+    "found": true,
+    "app_exe_path": "<LOCALAPPDATA>\\Programs\\Antigravity\\Antigravity.exe",
+    "app_exe_versions": {
+      "file_version": "2.33.0",
+      "product_version": "2.33.0.0"
+    },
+    "language_server_path": "<LOCALAPPDATA>\\Programs\\Antigravity\\resources\\bin\\language_server.exe",
+    "language_server_version": "1.11.0",
+    "language_server_stamp": [
+      "Built on: 2026-11-17 00:21:14 +0100 CET",
+      "Built at CL: 1023160026",
+      "Build label:",
+      "Built info: changelist 1023160026 with baseline 1022452901 in a mint client based on //depot/branches/antigravity_web_release_branch/1022452901.1/google3"
+    ],
+    "language_server_flag_count": 71,
+    "language_server_isolation_flags": [
+      "-app_data_dir",
+      "-config_dir",
+      "-disable_telemetry",
+      "-exit_on_stdin_close",
+      "-gemini_dir",
+      "-headless",
+      "-http_server_port",
+      "-https_server_port",
+      "-persistent_mode",
+      "-stamp",
+      "-standalone",
+      "-workspace_id"
+    ],
+    "isolated_startup_probe": {
+      "gemini_dir_isolated": true,
+      "exit_on_stdin_close_ok": true,
+      "exit_code": 0,
+      "observed_language_server_version": "1.11.0",
+      "observed_store_manager_log": "Creating trajectory store manager with proto store and SQLite store",
+      "created_relative_paths": [
+        "antigravity-test/",
+        "antigravity-test/brain/",
+        "antigravity-test/conversations/",
+        "antigravity-test/crashes/",
+        "antigravity-test/installation_id",
+        "config/",
+        "config/.migrated",
+        "config/mcp_config.json"
+      ]
+    },
+    "agentapi": {
+      "subcommand_names": [
+        "get-conversation-metadata",
+        "new-conversation",
+        "send-message"
+      ],
+      "subcommands": {
+        "get-conversation-metadata": {
+          "exit_code": 0,
+          "usage": "Usage: agentapi get-conversation-metadata <conversation_id>",
+          "flags": []
+        },
+        "new-conversation": {
+          "exit_code": 0,
+          "usage": "Usage: agentapi new-conversation [--model=<flash_lite|flash|pro|model_id>] [--title=<title>] [--profile=<profile>] <prompt>",
+          "flags": [
+            "--model",
+            "--profile",
+            "--title"
+          ]
+        },
+        "send-message": {
+          "exit_code": 0,
+          "usage": "Usage: agentapi send-message [--title=<title>] <recipient_id> <content>",
+          "flags": [
+            "--title"
+          ]
+        }
+      },
+      "isolated_without_ls_env": {
+        "exit_code": 1,
+        "output": {
+          "error": "ANTIGRAVITY_LS_ADDRESS is not set"
+        }
+      },
+      "missing_catalog_subcommands": [
+        "list",
+        "export",
+        "read",
+        "import",
+        "archive",
+        "delete",
+        "fork"
+      ]
+    },
+    "sqlite_schema": {
+      "present": true,
+      "store_path": "<USERPROFILE>\\.gemini\\antigravity",
+      "observed_top_level_entries": [
+        "conversation_summaries.db",
+        "agyhub_summaries_proto.pb",
+        "antigravity_state.pbtxt",
+        "conversations/",
+        "brain/",
+        "annotations/",
+        "chapter_titles/",
+        "daemon/",
+        "presence/"
+      ],
+      "transcript_storage_mechanism": "Per-conversation SQLite WAL databases in conversations/<uuid>.db storing binary Protobuf BLOBs in steps.step_payload (not .jsonl or standalone .pb).",
+      "conversations_dir_extensions": [
+        ".db",
+        ".db-shm",
+        ".db-wal"
+      ],
+      "conversation_summaries_db": {
+        "pragmas": {
+          "journal_mode": "wal",
+          "user_version": 3,
+          "schema_version": 12,
+          "page_size": 4096,
+          "encoding": "UTF-8"
+        },
+        "tables": {
+          "conversation_parents": {
+            "columns": [
+              {
+                "name": "conversation_id",
+                "type": "TEXT",
+                "notnull": true,
+                "pk": 1
+              },
+              {
+                "name": "parent_id",
+                "type": "TEXT",
+                "notnull": true,
+                "pk": 0
+              }
+            ]
+          },
+          "conversation_summaries": {
+            "columns": [
+              {
+                "name": "conversation_id",
+                "type": "TEXT",
+                "notnull": false,
+                "pk": 1
+              },
+              {
+                "name": "title",
+                "type": "TEXT",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "preview",
+                "type": "TEXT",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "step_count",
+                "type": "INTEGER",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "last_modified_time",
+                "type": "datetime",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "workspace_uris",
+                "type": "TEXT",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "status",
+                "type": "TEXT",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "source",
+                "type": "TEXT",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "project_id",
+                "type": "TEXT",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "agent_name",
+                "type": "TEXT",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "parent_conversation_id",
+                "type": "TEXT",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "nesting_depth",
+                "type": "INTEGER",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "battle_id",
+                "type": "TEXT",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "winning_conversation_id",
+                "type": "TEXT",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "not_fully_idle",
+                "type": "numeric",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "killed",
+                "type": "numeric",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "last_user_input_time",
+                "type": "datetime",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "last_user_input_step_index",
+                "type": "INTEGER",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "app_data_dir",
+                "type": "TEXT",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "raw_summary",
+                "type": "BLOB",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "group_id",
+                "type": "TEXT",
+                "notnull": true,
+                "pk": 0
+              }
+            ]
+          },
+          "conversations_fts": {
+            "columns": [
+              {
+                "name": "conversation_id",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "chunk_index",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "chunk_first_step",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "chunk_last_step",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "last_modified_time",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "step_count",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "last_step_created_at",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "archived",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "user_step_byte_offsets",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "agent_step_byte_offsets",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "title",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "workspace",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "project",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "user_body",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "agent_body",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              }
+            ]
+          },
+          "conversations_fts_config": {
+            "columns": [
+              {
+                "name": "k",
+                "type": "ANY",
+                "notnull": true,
+                "pk": 1
+              },
+              {
+                "name": "v",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              }
+            ]
+          },
+          "conversations_fts_content": {
+            "columns": [
+              {
+                "name": "id",
+                "type": "INTEGER",
+                "notnull": false,
+                "pk": 1
+              },
+              {
+                "name": "c0",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "c1",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "c2",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "c3",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "c4",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "c5",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "c6",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "c7",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "c8",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "c9",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "c10",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "c11",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "c12",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "c13",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "c14",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              }
+            ]
+          },
+          "conversations_fts_data": {
+            "columns": [
+              {
+                "name": "id",
+                "type": "INTEGER",
+                "notnull": false,
+                "pk": 1
+              },
+              {
+                "name": "block",
+                "type": "BLOB",
+                "notnull": false,
+                "pk": 0
+              }
+            ]
+          },
+          "conversations_fts_docsize": {
+            "columns": [
+              {
+                "name": "id",
+                "type": "INTEGER",
+                "notnull": false,
+                "pk": 1
+              },
+              {
+                "name": "sz",
+                "type": "BLOB",
+                "notnull": false,
+                "pk": 0
+              }
+            ]
+          },
+          "conversations_fts_idx": {
+            "columns": [
+              {
+                "name": "segid",
+                "type": "ANY",
+                "notnull": true,
+                "pk": 1
+              },
+              {
+                "name": "term",
+                "type": "ANY",
+                "notnull": true,
+                "pk": 2
+              },
+              {
+                "name": "pgno",
+                "type": "ANY",
+                "notnull": false,
+                "pk": 0
+              }
+            ]
+          },
+          "search_schema_version": {
+            "columns": [
+              {
+                "name": "version",
+                "type": "INTEGER",
+                "notnull": false,
+                "pk": 1
+              }
+            ]
+          }
+        },
+        "indexes": [
+          {
+            "name": "idx_conversation_summaries_last_modified_time",
+            "table": "conversation_summaries"
+          },
+          {
+            "name": "idx_conversation_summaries_last_user_input_time",
+            "table": "conversation_summaries"
+          }
+        ],
+        "metadata": {
+          "search_schema_version": [
+            3
+          ],
+          "has_summary_rows": true,
+          "distinct_status_values": [
+            "CASCADE_RUN_STATUS_IDLE",
+            "CASCADE_RUN_STATUS_RUNNING"
+          ],
+          "distinct_app_data_dir_values": [
+            "antigravity"
+          ],
+          "distinct_nesting_depths": [
+            0,
+            1
+          ],
+          "workspace_uris_shapes": [
+            "json_array"
+          ],
+          "fts_partial_index": true,
+          "fts_archived_distinct_values": [
+            0,
+            1
+          ]
+        }
+      },
+      "conversation_transcript_db": {
+        "pragmas": {
+          "journal_mode": "wal",
+          "user_version": 1,
+          "schema_version": 9,
+          "page_size": 32768,
+          "encoding": "UTF-8"
+        },
+        "tables": {
+          "battle_mode_infos": {
+            "columns": [
+              {
+                "name": "idx",
+                "type": "INTEGER",
+                "notnull": false,
+                "pk": 1
+              },
+              {
+                "name": "data",
+                "type": "BLOB",
+                "notnull": false,
+                "pk": 0
+              }
+            ]
+          },
+          "executor_metadata": {
+            "columns": [
+              {
+                "name": "idx",
+                "type": "INTEGER",
+                "notnull": false,
+                "pk": 1
+              },
+              {
+                "name": "data",
+                "type": "BLOB",
+                "notnull": false,
+                "pk": 0
+              }
+            ]
+          },
+          "gen_metadata": {
+            "columns": [
+              {
+                "name": "idx",
+                "type": "INTEGER",
+                "notnull": false,
+                "pk": 1
+              },
+              {
+                "name": "data",
+                "type": "BLOB",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "size",
+                "type": "INTEGER",
+                "notnull": true,
+                "pk": 0
+              }
+            ]
+          },
+          "parent_references": {
+            "columns": [
+              {
+                "name": "idx",
+                "type": "INTEGER",
+                "notnull": false,
+                "pk": 1
+              },
+              {
+                "name": "data",
+                "type": "BLOB",
+                "notnull": false,
+                "pk": 0
+              }
+            ]
+          },
+          "steps": {
+            "columns": [
+              {
+                "name": "idx",
+                "type": "INTEGER",
+                "notnull": false,
+                "pk": 1
+              },
+              {
+                "name": "step_type",
+                "type": "INTEGER",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "status",
+                "type": "INTEGER",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "has_subtrajectory",
+                "type": "numeric",
+                "notnull": true,
+                "pk": 0
+              },
+              {
+                "name": "metadata",
+                "type": "BLOB",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "error_details",
+                "type": "BLOB",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "permissions",
+                "type": "BLOB",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "task_details",
+                "type": "BLOB",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "render_info",
+                "type": "BLOB",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "step_payload",
+                "type": "BLOB",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "step_format",
+                "type": "INTEGER",
+                "notnull": true,
+                "pk": 0
+              }
+            ]
+          },
+          "trajectory_meta": {
+            "columns": [
+              {
+                "name": "trajectory_id",
+                "type": "TEXT",
+                "notnull": false,
+                "pk": 1
+              },
+              {
+                "name": "cascade_id",
+                "type": "TEXT",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "trajectory_type",
+                "type": "INTEGER",
+                "notnull": false,
+                "pk": 0
+              },
+              {
+                "name": "source",
+                "type": "INTEGER",
+                "notnull": false,
+                "pk": 0
+              }
+            ]
+          },
+          "trajectory_metadata_blob": {
+            "columns": [
+              {
+                "name": "id",
+                "type": "TEXT",
+                "notnull": false,
+                "pk": 1
+              },
+              {
+                "name": "data",
+                "type": "BLOB",
+                "notnull": false,
+                "pk": 0
+              }
+            ]
+          }
+        },
+        "indexes": [
+          {
+            "name": "idx_steps_status",
+            "table": "steps"
+          },
+          {
+            "name": "idx_steps_step_type",
+            "table": "steps"
+          }
+        ],
+        "format_metadata": {
+          "distinct_step_format": [
+            0
+          ],
+          "step_payload_starts_with_json": false,
+          "step_payload_is_binary_blob": true
+        }
+      },
+      "matches_cli_acp_schema": true
+    }
+  },
+  "store_id_strategy": {
+    "recommended_formula": "antigravity:<sha256('antigravity-store:' + normalized_store_root)[:16]>",
+    "store_root_resolution": "Resolve (gemini_dir / app_data_dir) when app_data_dir is relative, else app_data_dir directly. Defaults: gemini_dir=<USERPROFILE>/.gemini; antigravity_cli ACP app_data_dir='antigravity-cli'; antigravity_app desktop app_data_dir='antigravity'; language_server.exe default flag app_data_dir='antigravity-ide'.",
+    "rationale": "CLI ACP and App share the exact same SQLite schema under <gemini_dir>/<app_data_dir>/. Keying store_id on the canonical resolved store root separates default CLI (<USERPROFILE>/.gemini/antigravity-cli) from default App (<USERPROFILE>/.gemini/antigravity), while automatically detecting same-store aliasing if CLI ACP is pointed at --app-data-dir antigravity."
+  },
+  "capability_matrix": {
+    "antigravity_cli_acp": {
+      "transport_acp_stdio": "verified",
+      "data_dir_isolation_flags": "verified",
+      "auth_isolation_from_os_keyring": "unsupported",
+      "session_new": "verified",
+      "session_list": "verified",
+      "session_list_shows_empty_sessions": "unsupported",
+      "session_load": "verified",
+      "session_resume": "verified",
+      "session_close": "verified",
+      "session_set_mode": "verified",
+      "session_set_config_option": "verified",
+      "session_fork": "unsupported",
+      "session_delete": "unsupported",
+      "session_archive": "unsupported",
+      "prompt_execution_and_streaming": "unverified",
+      "session_load_history_replay": "advertised",
+      "system_prompt_append_meta": "advertised",
+      "full_import_with_roles": "unsupported",
+      "context_handoff_via_first_prompt": "unverified",
+      "auth_logout": "advertised"
+    },
+    "antigravity_app": {
+      "binary_discovery_and_stamp": "verified",
+      "language_server_gemini_dir_isolation": "verified",
+      "agentapi_standalone_without_running_ls": "unsupported",
+      "agentapi_get_conversation_metadata": "advertised",
+      "agentapi_new_conversation": "advertised",
+      "agentapi_send_message": "advertised",
+      "agentapi_list_export_import_archive_delete_fork": "unsupported",
+      "readonly_sqlite_summary_index": "verified",
+      "readonly_sqlite_full_transcript_decode": "unverified",
+      "write_or_import_to_app_sqlite": "unsupported"
+    }
+  }
+}

@@ -6,14 +6,31 @@ import { Modal } from '../../app/Modal'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
+import {
+  HARNESS_KIND_LABELS,
+  isHarnessSourceKind,
+} from '../../api/native_chats'
 import { groupsApi, harnessApi, connectionsApi } from '../../api/settings'
-import type { ModelGroup } from '../../api/settings'
+import type { HarnessProfile, ModelGroup } from '../../api/settings'
 import { formatDateTime } from '../../app/format'
 import { useCsrfToken } from '../../app/session'
 import { HarnessModelSelect } from './HarnessModelSelect'
 import { useInstalledHarnesses } from './harness_queries'
 
 type GroupKind = 'agent' | 'llm'
+
+function formatHarnessSourceLabel(
+  profile: Pick<HarnessProfile, 'harness_kind' | 'settings'>,
+): string {
+  const base = HARNESS_KIND_LABELS[profile.harness_kind]
+  if (profile.harness_kind !== 'antigravity') return base
+  const raw = profile.settings.client_variant
+  const variant =
+    typeof raw === 'string' && raw.trim().toLowerCase() === 'app'
+      ? 'app'
+      : 'cli'
+  return variant === 'app' ? `${base} App (экспериментальный)` : `${base} CLI`
+}
 
 export function ModelGroupsPanel() {
   const client = useQueryClient()
@@ -73,7 +90,7 @@ export function ModelGroupsPanel() {
         sourceNames={Object.fromEntries(
           (sources.data ?? []).map((source) => [
             source.id,
-            `${'harness_kind' in source ? (source.harness_kind === 'codex' ? 'Codex' : 'OpenCode') : source.name}${source.archived ? ' · архив' : ''}`,
+            `${'harness_kind' in source ? formatHarnessSourceLabel(source) : source.name}${source.archived ? ' · архив' : ''}`,
           ]),
         )}
         groups={groups.data ?? []}
@@ -330,7 +347,7 @@ function CreateGroupDialog({
               </option>
               {(harnesses.data ?? []).map((profile) => (
                 <option key={profile.id} value={profile.id}>
-                  {profile.harness_kind === 'codex' ? 'Codex' : 'OpenCode'}
+                  {formatHarnessSourceLabel(profile)}
                 </option>
               ))}
             </select>
@@ -418,7 +435,7 @@ function CreateGroupDialog({
         ) ? (
           <p className="hint">
             {kind === 'agent'
-              ? 'Установите Codex или OpenCode и обновите список harness в настройках.'
+              ? 'Установите Codex, OpenCode или Antigravity и обновите список harness в настройках.'
               : 'Сначала создайте LLM-подключение.'}
           </p>
         ) : null}
@@ -741,8 +758,7 @@ function EditGroupForm({
       kind === 'agent' &&
       (harnesses.data ?? []).some(
         (profile) =>
-          profile.id === profileId &&
-          ['opencode', 'codex'].includes(profile.harness_kind),
+          profile.id === profileId && isHarnessSourceKind(profile.harness_kind),
       )
     )
   }
@@ -839,9 +855,7 @@ function EditGroupForm({
                         ) : null}
                         {(harnesses.data ?? []).map((profile) => (
                           <option key={profile.id} value={profile.id}>
-                            {profile.harness_kind === 'codex'
-                              ? 'Codex'
-                              : 'OpenCode'}
+                            {formatHarnessSourceLabel(profile)}
                           </option>
                         ))}
                       </select>

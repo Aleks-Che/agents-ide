@@ -181,8 +181,9 @@ def _candidate(
 def _harness_is_read_only(profile: HarnessProfile) -> bool:
     """Harness must enforce read-only/no-tools for Council preparation.
 
-    The settings shape follows what ``engine.opencode_runtime.validate_settings``
-    and ``engine.codex_runtime.validate_settings`` already accept. Other shapes
+    The settings shape follows what ``engine.opencode_runtime.validate_settings``,
+    ``engine.codex_runtime.validate_settings``, and
+    ``engine.antigravity_runtime.validate_settings`` already accept. Other shapes
     remain unverified and are refused to avoid silent capability drift.
     """
     try:
@@ -191,6 +192,9 @@ def _harness_is_read_only(profile: HarnessProfile) -> bool:
         return False
     if not isinstance(settings, dict):
         return False
+    from agents_ide.engine.antigravity_runtime import (
+        validate_settings as validate_antigravity,
+    )
     from agents_ide.engine.codex_runtime import validate_settings as validate_codex
     from agents_ide.engine.opencode_runtime import validate_settings as validate_opencode
 
@@ -199,6 +203,17 @@ def _harness_is_read_only(profile: HarnessProfile) -> bool:
             validate_opencode(settings)
         elif profile.harness_kind == "codex":
             validate_codex(settings)
+        elif profile.harness_kind == "antigravity":
+            validate_antigravity(settings, execution=True)
+            permission_mode = settings.get("permission_mode") or "default"
+            is_plan = permission_mode == "plan"
+            is_sandbox_no_auto = (
+                settings.get("sandbox") is True
+                and settings.get("auto_approve", False) is False
+                and permission_mode != "bypass"
+            )
+            if not (is_plan or is_sandbox_no_auto):
+                return False
         else:
             return False
     except AppError:

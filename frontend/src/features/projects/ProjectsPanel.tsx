@@ -11,6 +11,7 @@ import { ContextMenu } from '../../app/ContextMenu'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
 import {
+  isHarnessSourceKind,
   nativeChatsApi,
   type SourceFilter,
   type UnifiedProjectItem,
@@ -46,6 +47,7 @@ const SOURCE_FILTER_OPTIONS: Array<{ value: SourceFilter; label: string }> = [
   { value: 'ide', label: 'Agents IDE' },
   { value: 'codex', label: 'Codex' },
   { value: 'opencode', label: 'OpenCode' },
+  { value: 'antigravity', label: 'Antigravity' },
   { value: 'all', label: 'Все' },
 ]
 
@@ -206,16 +208,14 @@ export function ProjectsPanel({
     enabled: sourceFilter === 'ide',
   })
 
-  const matchingProfiles =
-    sourceFilter === 'codex' || sourceFilter === 'opencode'
-      ? harnesses.filter(
-          (profile) =>
-            !profile.archived && profile.harness_kind === sourceFilter,
-        )
-      : []
+  const matchingProfiles = isHarnessSourceKind(sourceFilter)
+    ? harnesses.filter(
+        (profile) => !profile.archived && profile.harness_kind === sourceFilter,
+      )
+    : []
 
   const activeProfileFilter =
-    (sourceFilter === 'codex' || sourceFilter === 'opencode') &&
+    isHarnessSourceKind(sourceFilter) &&
     selectedProfileId &&
     matchingProfiles.some((profile) => profile.id === selectedProfileId)
       ? selectedProfileId
@@ -534,7 +534,9 @@ function UnifiedProjectsList({
         <p className="panel-empty">
           {sourceFilter === 'all'
             ? 'Проектов пока нет ни в одном источнике.'
-            : `Проектов ${SOURCE_KIND_LABELS[sourceFilter as 'codex' | 'opencode']} пока не найдено.`}
+            : isHarnessSourceKind(sourceFilter)
+              ? `Проектов ${SOURCE_KIND_LABELS[sourceFilter]} пока не найдено.`
+              : 'Проектов пока не найдено.'}
         </p>
       ) : (
         <ul className="panel-list" role="listbox" aria-label="Проекты">

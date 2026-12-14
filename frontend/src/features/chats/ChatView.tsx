@@ -8,9 +8,17 @@ import {
 import { ApiError } from '../../api/client'
 import { bindingsApi } from '../../api/bindings'
 import {
+  isNativeTurnRecoverableOrActive,
+  isSourceKind,
   nativeChatsApi,
+  nativeTurnPollQueryOptions,
+  nativeTurnsQueryOptions,
+  selectEffectiveNativeTurn,
+  selectRecoveredNativeTurn,
+  upsertNativeTurn,
   type NativeMessageItem,
   type NativeTurnRecord,
+  type ResolveNativePermissionRequest,
 } from '../../api/native_chats'
 import {
   chatsApi,
@@ -508,18 +516,6 @@ function IdeChatView({
   )
 }
 
-function isTurnActive(status: string | undefined): boolean {
-  if (!status) return false
-  return [
-    'accepted',
-    'queued',
-    'pending',
-    'running',
-    'in_progress',
-    'started',
-  ].includes(status.toLowerCase())
-}
-
 function labelTurnStatus(status: string): string {
   switch (status.toLowerCase()) {
     case 'accepted':
@@ -531,6 +527,10 @@ function labelTurnStatus(status: string): string {
     case 'in_progress':
     case 'started':
       return 'Агент формирует ответ…'
+    case 'waiting_permission':
+      return 'Ожидает подтверждения разрешения инструмента…'
+    case 'permission_denied':
+      return 'Запрос разрешения инструмента отклонён'
     case 'completed':
     case 'succeeded':
     case 'done':
@@ -545,6 +545,361 @@ function labelTurnStatus(status: string): string {
   }
 }
 
+interface ParsedPermissionOption {
+  optionId: string
+  label: string
+  kind: string | null
+}
+
+interface ParsedPendingPermission {
+  requestId: string
+  sessionId: string
+  title: string
+  description: string | null
+  options: ParsedPermissionOption[]
+}
+
+interface ParsedPermissionDeniedEvent {
+  requestId: string | null
+  toolTitle: string | null
+  reason: string | null
+  deniedByUser: boolean
+  optionId: string | null
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return value as Record<string, unknown>
+  }
+  return null
+}
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+function labelPermissionOptionKind(kind: string | null): string | null {
+  switch (kind?.toLowerCase()) {
+    case 'allow_once':
+      return 'Разрешить один раз'
+    case 'allow_always':
+      return 'Всегда разрешать'
+    case 'reject_once':
+      return 'Отклонить'
+    case 'reject_always':
+      return 'Всегда отклонять'
+    default:
+      return null
+  }
+}
+
+function isRejectOptionKind(kind: string | null): boolean {
+  const normalized = kind?.toLowerCase() ?? ''
+  return (
+    normalized === 'reject_once' ||
+    normalized === 'reject_always' ||
+    normalized === 'reject' ||
+    normalized === 'deny' ||
+    normalized === 'cancel'
+  )
+}
+
+function isAllowOptionKind(kind: string | null): boolean {
+  const normalized = kind?.toLowerCase() ?? ''
+  return (
+    normalized === 'allow_once' ||
+    normalized === 'allow_always' ||
+    normalized === 'allow' ||
+    normalized === 'approve'
+  )
+}
+
+function parsePendingPermission(
+  raw: Record<string, unknown>,
+  fallbackSessionId: string,
+): ParsedPendingPermission | null {
+  const requestId =
+    nonEmptyString(raw.request_id) ??
+    (typeof raw.request_id === 'number' ? String(raw.request_id) : null)
+  if (!requestId) return null
+
+  const sessionId = nonEmptyString(raw.session_id) ?? fallbackSessionId
+  const toolCall = asRecord(raw.tool_call)
+  const rawInput = asRecord(toolCall?.rawInput)
+  const title =
+    nonEmptyString(toolCall?.title) ??
+    nonEmptyString(toolCall?.name) ??
+    nonEmptyString(toolCall?.tool_name) ??
+    'Запрос разрешения на выполнение инструмента'
+  const description =
+    nonEmptyString(toolCall?.description) ??
+    nonEmptyString(toolCall?.summary) ??
+    nonEmptyString(toolCall?.command) ??
+    nonEmptyString(rawInput?.command) ??
+    null
+
+  const options: ParsedPermissionOption[] = []
+  if (Array.isArray(raw.options)) {
+    for (const entry of raw.options) {
+      const opt = asRecord(entry)
+      if (!opt) continue
+      const optionId =
+        nonEmptyString(opt.optionId) ?? nonEmptyString(opt.option_id)
+      if (!optionId) continue
+      const kind = nonEmptyString(opt.kind)
+      const label =
+        nonEmptyString(opt.name) ??
+        nonEmptyString(opt.label) ??
+        labelPermissionOptionKind(kind) ??
+        optionId
+      options.push({ optionId, label, kind })
+    }
+  }
+
+  return {
+    requestId,
+    sessionId,
+    title,
+    description,
+    options,
+  }
+}
+
+function extractPermissionDeniedEvents(
+  events: Array<Record<string, unknown>> | undefined,
+): ParsedPermissionDeniedEvent[] {
+  if (!events || events.length === 0) return []
+  const result: ParsedPermissionDeniedEvent[] = []
+  for (const ev of events) {
+    if (ev.type !== 'permission.denied') continue
+    const toolCall = asRecord(ev.tool_call)
+    result.push({
+      requestId:
+        nonEmptyString(ev.request_id) ??
+        (typeof ev.request_id === 'number' ? String(ev.request_id) : null),
+      toolTitle:
+        nonEmptyString(toolCall?.title) ??
+        nonEmptyString(toolCall?.name) ??
+        nonEmptyString(toolCall?.tool_name) ??
+        null,
+      reason: nonEmptyString(ev.reason),
+      deniedByUser: Boolean(ev.denied_by_user),
+      optionId: nonEmptyString(ev.option_id),
+    })
+  }
+  return result
+}
+
+export interface NativeTurnStatusProps {
+  turn: NativeTurnRecord
+  sessionId: string
+  csrf: string
+  polling?: boolean
+  submittingRequestId?: string | null
+  permissionError?: { requestId: string; message: string } | null
+  onCheckStatus?: () => void
+  onResolvePermission: (
+    requestId: string,
+    body: ResolveNativePermissionRequest,
+  ) => void
+}
+
+export function NativeTurnStatus({
+  turn,
+  sessionId,
+  csrf,
+  polling = false,
+  submittingRequestId = null,
+  permissionError = null,
+  onCheckStatus,
+  onResolvePermission,
+}: NativeTurnStatusProps) {
+  const normalizedStatus = turn.status.toLowerCase()
+  const pendingPermissions = (turn.pending_permissions ?? [])
+    .map((item) => parsePendingPermission(item, sessionId))
+    .filter((item): item is ParsedPendingPermission => item !== null)
+
+  if (normalizedStatus === 'permission_denied') {
+    const deniedEvents = extractPermissionDeniedEvents(turn.events)
+    const unavailableWithoutInteractive = deniedEvents.some(
+      (ev) => ev.reason === 'interactive_permission_unavailable',
+    )
+    const deniedByUser = deniedEvents.some((ev) => ev.deniedByUser)
+
+    return (
+      <section
+        className="native-permission-denied-banner"
+        role="alert"
+        aria-label="Запрос разрешения инструмента отклонён"
+      >
+        <strong>Запрос разрешения инструмента отклонён</strong>
+        <p>
+          {unavailableWithoutInteractive
+            ? 'Ход прерван: запрос разрешения инструмента был автоматически отклонён, так как интерактивное подтверждение было недоступно.'
+            : deniedByUser
+              ? 'Ход прерван: запрос разрешения инструмента был отклонён пользователем.'
+              : 'Ход прерван: запрос разрешения инструмента был отклонён или недоступен без интерактивного подтверждения.'}
+        </p>
+        {deniedEvents.length > 0 ? (
+          <ul>
+            {deniedEvents.map((ev, index) => (
+              <li key={ev.requestId ?? `denied:${index}`}>
+                {ev.toolTitle ? (
+                  <>
+                    <strong>{ev.toolTitle}</strong>
+                    {' · '}
+                  </>
+                ) : null}
+                {ev.requestId ? (
+                  <>
+                    запрос <code>{ev.requestId}</code>
+                  </>
+                ) : (
+                  'инструмент не получил разрешение'
+                )}
+                {ev.reason ? (
+                  <>
+                    {' · причина: '}
+                    <code>{ev.reason}</code>
+                  </>
+                ) : null}
+                {ev.optionId ? (
+                  <>
+                    {' · вариант: '}
+                    <code>{ev.optionId}</code>
+                  </>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {turn.assistant_text ? (
+          <p className="native-turn-reply">{turn.assistant_text}</p>
+        ) : null}
+      </section>
+    )
+  }
+
+  return (
+    <>
+      <div className="probe-summary" role="status" aria-live="polite">
+        <div className="meta">
+          <strong>{labelTurnStatus(turn.status)}</strong>
+          {isNativeTurnRecoverableOrActive(turn) && onCheckStatus ? (
+            <button
+              type="button"
+              className="quiet"
+              disabled={polling}
+              onClick={onCheckStatus}
+            >
+              Проверить статус
+            </button>
+          ) : null}
+        </div>
+        {turn.assistant_text ? (
+          <p className="native-turn-reply">{turn.assistant_text}</p>
+        ) : null}
+      </div>
+
+      {pendingPermissions.length > 0 ? (
+        <section
+          className="native-permission-card"
+          role="region"
+          aria-label="Запрос разрешения инструмента"
+        >
+          <strong>Требуется подтверждение инструмента</strong>
+          {pendingPermissions.map((perm) => {
+            const isSubmitting = submittingRequestId === perm.requestId
+            const disabled = !csrf || isSubmitting
+            const itemError =
+              permissionError && permissionError.requestId === perm.requestId
+                ? permissionError.message
+                : null
+
+            return (
+              <div key={perm.requestId} className="native-permission-item">
+                <div className="native-permission-title">
+                  <strong>{perm.title}</strong>
+                </div>
+                {perm.description ? (
+                  <p className="native-permission-description">
+                    {perm.description}
+                  </p>
+                ) : null}
+                <div className="native-permission-meta muted">
+                  <span>
+                    Сессия: <code>{perm.sessionId}</code>
+                  </span>
+                  <span>
+                    Запрос: <code>{perm.requestId}</code>
+                  </span>
+                </div>
+                <div className="native-permission-actions">
+                  {perm.options.length > 0 ? (
+                    perm.options.map((opt) => (
+                      <button
+                        key={opt.optionId}
+                        type="button"
+                        className={
+                          isRejectOptionKind(opt.kind)
+                            ? 'quiet danger'
+                            : isAllowOptionKind(opt.kind)
+                              ? 'quiet primary'
+                              : 'quiet'
+                        }
+                        disabled={disabled}
+                        onClick={() =>
+                          onResolvePermission(perm.requestId, {
+                            option_id: opt.optionId,
+                          })
+                        }
+                      >
+                        {isSubmitting ? 'Отправляем…' : opt.label}
+                      </button>
+                    ))
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="quiet primary"
+                        disabled={disabled}
+                        onClick={() =>
+                          onResolvePermission(perm.requestId, {
+                            decision: 'allow',
+                          })
+                        }
+                      >
+                        {isSubmitting ? 'Отправляем…' : 'Разрешить'}
+                      </button>
+                      <button
+                        type="button"
+                        className="quiet danger"
+                        disabled={disabled}
+                        onClick={() =>
+                          onResolvePermission(perm.requestId, {
+                            decision: 'deny',
+                          })
+                        }
+                      >
+                        {isSubmitting ? 'Отправляем…' : 'Отклонить'}
+                      </button>
+                    </>
+                  )}
+                </div>
+                {itemError ? (
+                  <p className="error" role="alert">
+                    {itemError}
+                  </p>
+                ) : null}
+              </div>
+            )
+          })}
+        </section>
+      ) : null}
+    </>
+  )
+}
+
 function formatProvenanceHeading(provenance: Record<string, unknown>): string {
   const mode = provenance.mode
   if (mode === 'context_handoff' || mode === 'first_message_draft') {
@@ -552,7 +907,7 @@ function formatProvenanceHeading(provenance: Record<string, unknown>): string {
   }
   const sourceKind = provenance.source_kind
   const sourceLabel =
-    sourceKind === 'ide' || sourceKind === 'codex' || sourceKind === 'opencode'
+    typeof sourceKind === 'string' && isSourceKind(sourceKind)
       ? SOURCE_KIND_LABELS[sourceKind]
       : null
   return sourceLabel
@@ -578,7 +933,7 @@ function renderNativeMessageText(item: NativeMessageItem): string {
     .join('\n')
 }
 
-function NativeChatView({
+export function NativeChatView({
   session,
   draftText,
   onDraftChange,
@@ -593,7 +948,23 @@ function NativeChatView({
   const csrf = useCsrfToken()
   const listRef = useRef<HTMLOListElement>(null)
   const [activeTurn, setActiveTurn] = useState<NativeTurnRecord | null>(null)
+  const [permissionError, setPermissionError] = useState<{
+    profileId: string
+    sessionId: string
+    turnId: string
+    requestId: string
+    message: string
+  } | null>(null)
+  const [resumeCopied, setResumeCopied] = useState(false)
+  const [resumeCopyError, setResumeCopyError] = useState<string | null>(null)
   const lastCompletedTurnRef = useRef<string | null>(null)
+
+  const scopedActiveTurn =
+    activeTurn &&
+    activeTurn.profile_id === session.profileId &&
+    activeTurn.session_id === session.sessionId
+      ? activeTurn
+      : null
 
   const messagesQuery = useInfiniteQuery({
     queryKey: ['native-messages', session.profileId, session.sessionId],
@@ -610,6 +981,21 @@ function NativeChatView({
     enabled: Boolean(session.profileId && session.sessionId),
   })
 
+  const turnsQuery = useQuery(
+    nativeTurnsQueryOptions(session.profileId, session.sessionId),
+  )
+
+  const recoveredActiveTurn = selectRecoveredNativeTurn(
+    turnsQuery.data,
+    session.profileId,
+    session.sessionId,
+  )
+
+  const effectiveActiveTurn = selectEffectiveNativeTurn(
+    scopedActiveTurn,
+    recoveredActiveTurn,
+  )
+
   const sendTurn = useMutation({
     mutationFn: (text: string) =>
       nativeChatsApi.sendTurn(
@@ -620,45 +1006,141 @@ function NativeChatView({
       ),
     onSuccess: (turn) => {
       onDraftChange('')
+      setPermissionError(null)
       setActiveTurn(turn)
+      client.setQueryData<NativeTurnRecord[]>(
+        ['native_turns', turn.profile_id, turn.session_id],
+        (prev) => upsertNativeTurn(prev, turn),
+      )
       void client.invalidateQueries({
-        queryKey: ['native-messages', session.profileId, session.sessionId],
+        queryKey: ['native-messages', turn.profile_id, turn.session_id],
       })
       void client.invalidateQueries({ queryKey: ['unified-sessions'] })
     },
   })
 
-  const turnPoll = useQuery({
-    queryKey: [
-      'native-turn',
-      session.profileId,
-      session.sessionId,
-      activeTurn?.turn_id ?? '',
-    ],
-    queryFn: ({ signal }) =>
-      nativeChatsApi.getTurn(
-        session.profileId,
-        session.sessionId,
-        activeTurn!.turn_id,
-        signal,
+  const resolvePermission = useMutation({
+    mutationFn: (variables: {
+      profileId: string
+      sessionId: string
+      turnId: string
+      requestId: string
+      body: ResolveNativePermissionRequest
+    }) =>
+      nativeChatsApi.resolveNativeTurnPermission(
+        variables.profileId,
+        variables.sessionId,
+        variables.turnId,
+        variables.requestId,
+        variables.body,
+        csrf,
       ),
-    enabled: Boolean(activeTurn && isTurnActive(activeTurn.status)),
-    refetchInterval: (query) => {
-      const status = query.state.data?.status ?? activeTurn?.status
-      return isTurnActive(status) ? 1500 : false
+    onMutate: async (variables) => {
+      setPermissionError(null)
+      await Promise.all([
+        client.cancelQueries({
+          queryKey: [
+            'native-turn',
+            variables.profileId,
+            variables.sessionId,
+            variables.turnId,
+          ],
+        }),
+        client.cancelQueries({
+          queryKey: ['native_turns', variables.profileId, variables.sessionId],
+        }),
+      ])
+    },
+    onSuccess: (updatedTurn, variables) => {
+      setPermissionError(null)
+      client.setQueryData(
+        [
+          'native-turn',
+          variables.profileId,
+          variables.sessionId,
+          updatedTurn.turn_id,
+        ],
+        updatedTurn,
+      )
+      client.setQueryData<NativeTurnRecord[]>(
+        ['native_turns', variables.profileId, variables.sessionId],
+        (prev) => upsertNativeTurn(prev, updatedTurn),
+      )
+      if (
+        updatedTurn.profile_id === session.profileId &&
+        updatedTurn.session_id === session.sessionId
+      ) {
+        setActiveTurn(updatedTurn)
+      }
+      void client.invalidateQueries({
+        queryKey: [
+          'native-turn',
+          variables.profileId,
+          variables.sessionId,
+          updatedTurn.turn_id,
+        ],
+      })
+      void client.invalidateQueries({
+        queryKey: ['native_turns', variables.profileId, variables.sessionId],
+      })
+    },
+    onError: (error, variables) => {
+      setPermissionError({
+        profileId: variables.profileId,
+        sessionId: variables.sessionId,
+        turnId: variables.turnId,
+        requestId: variables.requestId,
+        message: renderMessageError(error),
+      })
     },
   })
 
-  const displayedTurn = turnPoll.data ?? activeTurn
+  const turnPoll = useQuery(
+    nativeTurnPollQueryOptions(
+      session.profileId,
+      session.sessionId,
+      effectiveActiveTurn,
+    ),
+  )
+
+  const scopedPolledTurn =
+    turnPoll.data &&
+    effectiveActiveTurn &&
+    turnPoll.data.profile_id === session.profileId &&
+    turnPoll.data.session_id === session.sessionId &&
+    turnPoll.data.turn_id === effectiveActiveTurn.turn_id
+      ? turnPoll.data
+      : null
+
+  const displayedTurn = scopedPolledTurn ?? effectiveActiveTurn
+  const activePermissionError =
+    displayedTurn &&
+    permissionError &&
+    permissionError.profileId === session.profileId &&
+    permissionError.sessionId === session.sessionId &&
+    permissionError.turnId === displayedTurn.turn_id
+      ? {
+          requestId: permissionError.requestId,
+          message: permissionError.message,
+        }
+      : null
+  const submittingRequestId =
+    resolvePermission.isPending &&
+    displayedTurn &&
+    resolvePermission.variables?.profileId === session.profileId &&
+    resolvePermission.variables?.sessionId === session.sessionId &&
+    resolvePermission.variables?.turnId === displayedTurn.turn_id
+      ? resolvePermission.variables.requestId
+      : null
 
   useEffect(() => {
     if (
       displayedTurn &&
-      !isTurnActive(displayedTurn.status) &&
+      !isNativeTurnRecoverableOrActive(displayedTurn) &&
       lastCompletedTurnRef.current !==
-        `${displayedTurn.turn_id}:${displayedTurn.status}`
+        `${displayedTurn.profile_id}:${displayedTurn.session_id}:${displayedTurn.turn_id}:${displayedTurn.status}`
     ) {
-      lastCompletedTurnRef.current = `${displayedTurn.turn_id}:${displayedTurn.status}`
+      lastCompletedTurnRef.current = `${displayedTurn.profile_id}:${displayedTurn.session_id}:${displayedTurn.turn_id}:${displayedTurn.status}`
       void client.invalidateQueries({
         queryKey: ['native-messages', session.profileId, session.sessionId],
       })
@@ -674,6 +1156,54 @@ function NativeChatView({
   const hasProvenance =
     provenance !== null && Object.keys(provenance).length > 0
   const savedHistoryMessages = firstPage?.saved_history_messages ?? null
+
+  const messageWarnings = (messagesQuery.data?.pages ?? []).flatMap(
+    (page) => page.warnings ?? [],
+  )
+  const hasLimitedExportWarning = messageWarnings.some(
+    (warning) => warning.code === 'limited_export',
+  )
+  const hasSchemaMismatchWarning = messageWarnings.some(
+    (warning) => warning.code === 'schema_version_mismatch',
+  )
+  const warningDetails: string[] = []
+  const seenWarningDetails = new Set<string>()
+  for (const warning of messageWarnings) {
+    const text =
+      typeof warning.message === 'string' && warning.message.trim()
+        ? warning.message.trim()
+        : typeof warning.detail === 'string' && warning.detail.trim()
+          ? warning.detail.trim()
+          : null
+    if (text && !seenWarningDetails.has(text)) {
+      seenWarningDetails.add(text)
+      warningDetails.push(text)
+    }
+  }
+
+  const isAntigravityApp =
+    session.sourceKind === 'antigravity' &&
+    session.metadata?.client_variant === 'app'
+  const resumeCommand =
+    session.sourceKind === 'antigravity' &&
+    typeof session.metadata?.resume_command === 'string' &&
+    session.metadata.resume_command.trim()
+      ? session.metadata.resume_command.trim()
+      : null
+
+  async function copyResumeCommand() {
+    if (!resumeCommand) return
+    setResumeCopyError(null)
+    setResumeCopied(false)
+    try {
+      await navigator.clipboard.writeText(resumeCommand)
+      setResumeCopied(true)
+    } catch {
+      setResumeCopyError(
+        'Не удалось скопировать команду. Выделите её вручную и нажмите Ctrl+C.',
+      )
+    }
+  }
 
   const allMessages: NativeMessageItem[] = []
   const seenKeys = new Set<string>()
@@ -713,9 +1243,8 @@ function NativeChatView({
       : null
   const provenanceSourceKind =
     provenance &&
-    (provenance.source_kind === 'ide' ||
-      provenance.source_kind === 'codex' ||
-      provenance.source_kind === 'opencode')
+    typeof provenance.source_kind === 'string' &&
+    isSourceKind(provenance.source_kind)
       ? provenance.source_kind
       : null
   const provenanceSourceTitle =
@@ -732,7 +1261,9 @@ function NativeChatView({
       <header className="main-header">
         <div>
           <span className="eyebrow">
-            {SOURCE_KIND_LABELS[session.sourceKind]}
+            {isAntigravityApp
+              ? 'Antigravity App (эксп.)'
+              : SOURCE_KIND_LABELS[session.sourceKind]}
             {session.profileName ? ` · ${session.profileName}` : ''}
           </span>
           <h2 id="chat-title">{session.title}</h2>
@@ -756,8 +1287,11 @@ function NativeChatView({
           <button
             type="button"
             className="quiet"
-            disabled={messagesQuery.isFetching}
-            onClick={() => void messagesQuery.refetch()}
+            disabled={messagesQuery.isFetching || turnsQuery.isFetching}
+            onClick={() => {
+              void messagesQuery.refetch()
+              void turnsQuery.refetch()
+            }}
           >
             {messagesQuery.isFetching ? 'Обновляем…' : 'Обновить'}
           </button>
@@ -788,6 +1322,71 @@ function NativeChatView({
           ) : null}
         </div>
       </header>
+
+      {resumeCommand ? (
+        <section
+          className="resume-command-banner"
+          aria-label="Команда продолжения в Antigravity CLI"
+        >
+          <span className="muted">
+            Продолжить эту сессию в терминале Antigravity CLI:
+          </span>
+          <div className="resume-command-row">
+            <code>{resumeCommand}</code>
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => void copyResumeCommand()}
+            >
+              {resumeCopied ? 'Скопировано' : 'Копировать'}
+            </button>
+          </div>
+          {resumeCopyError ? (
+            <p className="error" role="alert" style={{ margin: 0 }}>
+              {resumeCopyError}
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+
+      {hasLimitedExportWarning ||
+      hasSchemaMismatchWarning ||
+      warningDetails.length > 0 ? (
+        <section
+          className="native-warning-banner"
+          role="status"
+          aria-label="Ограничения чтения истории"
+        >
+          <strong>
+            {hasSchemaMismatchWarning
+              ? 'Несовместимая версия схемы базы (schema_version_mismatch)'
+              : hasLimitedExportWarning
+                ? 'Ограниченный экспорт истории (limited_export)'
+                : 'Предупреждение при загрузке истории'}
+          </strong>
+          {hasSchemaMismatchWarning ? (
+            <p>
+              Локальная база Antigravity App использует версию схемы, отличную
+              от поддерживаемой. Полная переписка пропущена, но локальные
+              метаданные и сохранённая история в Agents IDE остаются доступны.
+            </p>
+          ) : hasLimitedExportWarning ? (
+            <p>
+              Полный экспорт истории ограничен (например, бинарный формат
+              Protobuf в Antigravity App или отсутствие replay у ACP-сервера).
+              Локальные метаданные и сохранённая история в Agents IDE остаются
+              доступны.
+            </p>
+          ) : null}
+          {warningDetails.length > 0 ? (
+            <ul>
+              {warningDetails.map((detail, index) => (
+                <li key={index}>{detail}</li>
+              ))}
+            </ul>
+          ) : null}
+        </section>
+      ) : null}
 
       {hasProvenance ||
       (savedHistoryMessages && savedHistoryMessages.length > 0) ? (
@@ -902,24 +1501,24 @@ function NativeChatView({
       )}
 
       {displayedTurn ? (
-        <div className="probe-summary" role="status" aria-live="polite">
-          <div className="meta">
-            <strong>{labelTurnStatus(displayedTurn.status)}</strong>
-            {isTurnActive(displayedTurn.status) ? (
-              <button
-                type="button"
-                className="quiet"
-                disabled={turnPoll.isFetching}
-                onClick={() => void turnPoll.refetch()}
-              >
-                Проверить статус
-              </button>
-            ) : null}
-          </div>
-          {displayedTurn.assistant_text ? (
-            <p className="native-turn-reply">{displayedTurn.assistant_text}</p>
-          ) : null}
-        </div>
+        <NativeTurnStatus
+          turn={displayedTurn}
+          sessionId={session.sessionId}
+          csrf={csrf}
+          polling={turnPoll.isFetching}
+          submittingRequestId={submittingRequestId}
+          permissionError={activePermissionError}
+          onCheckStatus={() => void turnPoll.refetch()}
+          onResolvePermission={(requestId, body) =>
+            resolvePermission.mutate({
+              profileId: session.profileId,
+              sessionId: session.sessionId,
+              turnId: displayedTurn.turn_id,
+              requestId,
+              body,
+            })
+          }
+        />
       ) : null}
 
       <form

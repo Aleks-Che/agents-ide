@@ -317,23 +317,33 @@ def _agent_or_llm_config(node_type: str) -> dict[str, Any]:
             },
         }
     if node_type == "AgentTask":
-        base["properties"]["harness_settings"] = {
+        harness_props: dict[str, Any] = {
+            kind: {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "permission_mode": {"enum": modes},
+                    "auto_approve": {"type": "boolean"},
+                },
+            }
+            for kind, modes in {
+                "codex": ["read_only", "workspace_write", "full_access"],
+                "opencode": ["native", "no_tools"],
+            }.items()
+        }
+        harness_props["antigravity"] = {
             "type": "object",
             "additionalProperties": False,
             "properties": {
-                kind: {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "properties": {
-                        "permission_mode": {"enum": modes},
-                        "auto_approve": {"type": "boolean"},
-                    },
-                }
-                for kind, modes in {
-                    "codex": ["read_only", "workspace_write", "full_access"],
-                    "opencode": ["native", "no_tools"],
-                }.items()
+                "permission_mode": {"enum": ["default", "accept-edits", "plan", "bypass"]},
+                "auto_approve": {"type": "boolean"},
+                "sandbox": {"type": "boolean"},
             },
+        }
+        base["properties"]["harness_settings"] = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": harness_props,
         }
     return base
 

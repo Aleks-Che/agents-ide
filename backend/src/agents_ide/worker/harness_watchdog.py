@@ -56,7 +56,7 @@ def _check_run(session: Session, run: Run, now: float, active_runs: Collection[s
         last_progress = session.scalar(
             select(func.max(AgentSession.last_external_event_at)).where(
                 AgentSession.attempt_id == attempt.id,
-                AgentSession.harness_kind.in_(["opencode", "codex"]),
+                AgentSession.harness_kind.in_(["opencode", "codex", "antigravity"]),
             )
         )
         last_progress = max(attempt.started_at, last_progress or attempt.started_at)
@@ -184,7 +184,7 @@ def check_harnesses(
                 .join(StepAttempt, StepAttempt.id == Run.current_attempt_id)
                 .join(AgentSession, AgentSession.attempt_id == Run.current_attempt_id)
                 .where(
-                    AgentSession.harness_kind.in_(["opencode", "codex"]),
+                    AgentSession.harness_kind.in_(["opencode", "codex", "antigravity"]),
                     or_(
                         and_(
                             Run.state == "running",

@@ -448,7 +448,7 @@ class ProviderTest(ApiOutput):
 
 class HarnessProfileCreate(ApiModel):
     name: NonEmptyStr
-    harness_kind: Literal["codex", "opencode"]
+    harness_kind: Literal["codex", "opencode", "antigravity"]
     executable_path: str | None = Field(default=None, max_length=512)
     settings: dict[str, Any] = Field(default_factory=dict)
     catalog_ttl_seconds: int = Field(default=900, ge=60, le=86400)
@@ -477,7 +477,7 @@ class HarnessProfileUpdate(ApiModel):
 class HarnessProfile(ApiOutput):
     id: str
     name: str
-    harness_kind: Literal["codex", "opencode"]
+    harness_kind: Literal["codex", "opencode", "antigravity"]
     executable_path: str | None
     settings: dict[str, Any]
     catalog_models: list[str]
@@ -515,13 +515,14 @@ class HarnessProbe(ApiOutput):
 
 class HarnessCapabilityReport(ApiOutput):
     status: Literal["untested", "ok", "failed", "stale"]
-    transport: Literal["acp", "codex_app_server"]
+    transport: Literal["acp", "codex_app_server", "antigravity_acp", "antigravity_app"]
     version: str | None = None
     tested_at: datetime | None = None
     protocol_version: int | None = None
     auth_methods: list[str] = Field(default_factory=list)
-    capabilities: dict[str, Literal["verified", "advertised", "unverified"]]
+    capabilities: dict[str, Literal["verified", "advertised", "unsupported", "unverified"]]
     detail: str | None = None
+    notes: list[str] = Field(default_factory=list)
     store_id: str | None = None
     transfer_capabilities: dict[
         str, Literal["verified", "advertised", "unsupported", "unverified"]

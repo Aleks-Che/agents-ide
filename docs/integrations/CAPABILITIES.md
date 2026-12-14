@@ -252,3 +252,55 @@ harness не читались и не изменялись; `git status` все�
   - `CodexCatalogAdapter` против `codex.exe 0.177.4` (`test_live_codex_catalog_adapter_isolated`, `test_defect2_live_opencode_to_codex_cannot_archive_original`): подтверждены `list_projects` с `experimentalApi: true`, `create_session`, явный отказ `import_transcript` (`CatalogUnsupportedError`), `inject_context` (`thread/inject_items`), повторная проверка через отдельный процесс `codex app-server` после освобождения writer-лока (`verify_session`), `archive_session`/`unarchive_session` и чистое завершение процесса. Так как `thread/archive` не поддерживает атомарный CAS и каскад `subAgentThreadSpawn` не подтверждён, `concurrent_write_guard: unsupported` блокирует перенос с архивированием из Codex (разрешено копирование).
   - `AgentsIdeCatalogAdapter` (SQLite): подтверждён атомарный контроль конкурентной записи (`archive_session_checked` внутри `BEGIN IMMEDIATE` с проверкой `expected_version`, количества сообщений и последнего `message_id`), `concurrent_write_guard: verified`.
 - **UI и контракты:** `scripts/generate_contracts.py --check`, `ruff`, `mypy src`, Vitest (`185` тестов) и Playwright E2E (`frontend/tests/e2e/harness_transfer.spec.ts` + `projects.spec.ts`, **10/10**, 0 `pageerror`, вкл. реальный IDE → IDE тест без подмены `/api/transfers/*` с двумя последовательными секретами разной длины и E2E режима «Все» с внешним `project_id`).
+
+## Интеграция Antigravity — этап 0, 14.12.2026
+
+Проверены локально установленные **Antigravity CLI (`agy.exe` 1.5.16)** и **Antigravity App (`Antigravity.exe` 2.33.0 / `language_server.exe` 1.11.0)** на Windows 10 x64 (Python 3.12.7) без модификации реальных пользовательских каталогов и с **0** внешними вызовами LLM и сети.
+Наблюдение: [2026-12-14-antigravity-stage0.json](fixtures/2026-12-14-antigravity-stage0.json), воспроизведение: `backend/.venv/Scripts/python.exe scripts/probe_antigravity.py --output <new.json>`.
+
+### Обнаружение, изоляция и контракты протоколов
+
+- **Antigravity CLI (`agy.exe` 1.5.16, ACP JSON-RPC stdio):**
+  - Расположен в `<USERPROFILE>\.gemini\bin\agy.exe` (**отсутствует в системном `PATH`**; discovery проверяет стандартный каталог наряду с `PATH` и пользовательским путём).
+  - Изоляция каталога данных подтверждена флагами `--gemini-dir <dir> --app-data-dir <subpath> --disable-telemetry --stdio` (по умолчанию `app_data_dir = antigravity-cli`).
+  - **Нюанс авторизации:** `agy acp` читает учётные данные из Windows OS keyring даже при пустом `--gemini-dir` и очищенных переменных окружения; для полностью автономных offline-проверок требуется `--cloud_code_endpoint http://127.0.0.1:1`.
+  - `initialize` (`protocolVersion: 1`) подтверждает `agentInfo` (`Antigravity ACP Server 1.5.16`), `loadSession: true`, `promptCapabilities` (`image: true`, `audio: false`, `embeddedContext: true`), `sessionCapabilities` (`resume`, `close`, `load`, `list`, `additionalDirectories`), `auth.logout` и `_meta.antigravity` (`tier`, `systemPrompt.append`).
+  - Подтверждены без вызова LLM: `session/new` (режимы `default`, `accept-edits`, `plan`), `session/set_mode`, `session/set_config_option`, `session/close`, а также `session/load` и `session/resume` по явному `sessionId` после перезапуска процесса (отсутствующий ID возвращает `-32002`).
+  - **Нюансы CLI:**
+    1. `session/list` не возвращает пустые 0-turn сессии до первого хода, хотя строка в `conversation_summaries.db` уже создана (`session/load` / `session/resume` по ID работают).
+    2. `session/fork`, `session/delete` и `session/archive` возвращают `-32601 Method not found` (`unsupported`).
+    3. Возобновление в CLI выполняется флагом верхнего уровня `--resume` / `-r`, а не подкомандой `resume`.
+- **Antigravity App (`Antigravity.exe` 2.33.0 / `language_server.exe` 1.11.0):**
+  - Установлен в `<LOCALAPPDATA>\Programs\Antigravity\`, активное хранилище — `<USERPROFILE>\.gemini\antigravity`.
+  - Мастер-индекс `conversation_summaries.db` (SQLite WAL, `user_version = 3`) содержит `conversation_summaries` (21 колонка: `conversation_id`, `title`, `preview`, `step_count`, `last_modified_time`, `workspace_uris`, `status`, `project_id`, `parent_conversation_id`, `nesting_depth`, `not_fully_idle`, `killed` и др.), `conversation_parents` и частичную FTS5-таблицу `conversations_fts` (колонка `archived` есть только в ней).
+  - Полная история хранится в `conversations/<uuid>.db` (`user_version = 1`), где `steps.step_payload` (`step_format = 0`) — бинарный Protobuf BLOB. Прямое изменение БД/файлов App запрещено; поисковый индекс `conversations_fts` не считается полным экспортом.
+  - `language_server.exe agentapi` поддерживает ровно 3 подкоманды (`get-conversation-metadata`, `new-conversation`, `send-message`) и требует работающий сервер (`ANTIGRAVITY_LS_ADDRESS` / `ANTIGRAVITY_CSRF_TOKEN`). Команд `list`, `read`, `export`, `import`, `archive`, `delete`, `fork` нет.
+  - CLI ACP и App используют идентичную схему SQLite под `<gemini_dir>/<app_data_dir>/`, поэтому `store_id` вычисляется из канонического корня хранилища (разные для `antigravity-cli` и `antigravity`, совпадающие при явном указании общего каталога).
+
+### Матрица возможностей Antigravity (этап 0)
+
+| Возможность | Antigravity CLI (`agy.exe` 1.5.16 ACP) | Antigravity App (`2.33.0` / `LS 1.11.0`) |
+| --- | --- | --- |
+| Обнаружение и версия | `verified` | `verified` |
+| Транспорт / рукопожатие | `verified` (ACP stdio, v1) | `unsupported` (нет автономного ACP; `agentapi` требует `ANTIGRAVITY_LS_ADDRESS`) |
+| Создание сессии | `verified` (`session/new`) | `advertised` (`agentapi new-conversation`) |
+| Список сессий | `verified` (`session/list`, скрывает 0-turn) | `verified` (read-only SQLite `conversation_summaries`) |
+| Загрузка / возобновление по ID | `verified` (`session/load`, `session/resume`) | `unsupported` через `agentapi` |
+| Чтение полной истории | `advertised` (`loadSession: true`, проверено имитатором ACP; непустой живой ход CLI не выполнялся) | `unverified` (бинарный Protobuf `step_payload`; ограниченный экспорт) |
+| Продолжение через черновик (`first_message_draft`) | `verified` (создание сессии + сохранённая история в IDE) | `advertised` (только при заданном `ANTIGRAVITY_LS_ADDRESS`) / `unsupported` без него |
+| Внедрение контекста без модели (`context_handoff`) | `unsupported` | `unsupported` |
+| Полный импорт истории (`full_import`) | `unsupported` | `unsupported` |
+| Обратимое архивирование и `concurrent_write_guard` | `unsupported` (`-32601`) | `unsupported` |
+
+### Верификация реализации Antigravity (этапы 1–6, 14.12.2026)
+
+- **Реальные бинарники (изолированный offline-режим, 0 вызовов внешних LLM и сети):**
+  - `agy.exe 1.5.16`: проверены `antigravity_runtime.probe_executable`, `AntigravityCliCatalogAdapter.create_session` + `verify_session` через два независимых процесса `agy acp`, `harness_capabilities.probe_transfer_capabilities` (подтверждены `create_session: verified`, `first_message_draft: verified`, `list_sessions: verified`, `import_with_roles: unsupported`, `context_handoff: unsupported`, `archive_session: unsupported`, `concurrent_write_guard: unsupported`), а также сквозной Playwright E2E (`frontend/tests/e2e/antigravity.spec.ts`) без подмены `/api/transfers/*`.
+  - `Antigravity.exe 2.33.0` / `language_server.exe 1.11.0`: проверены `agentapi --help`, изолированный запуск `-headless -standalone`, read-only проверка схемы SQLite (`user_version=3`) и деградация при смене версии схемы (`user_version=99`).
+- **Проверки с имитаторами (NDJSON ACP и изолированный SQLite WAL):**
+  - Полный жизненный цикл выполнения задач (`Runner`, `AntigravityRuntime`, `AntigravityAdapter`): 2 последовательных хода с сохранением `external_session_id`, запрет подмены отсутствующей сессии при `resume_required=True`, интерактивные подтверждения `session/request_permission` с привязкой к `(session_id, req_id)`, отмена `session/cancel` без осиротевших процессов, обрыв транспорта → `unknown_external_result`, `auth_required` без утечки секретов, capability-gating в `planning_native`, `harness_watchdog` и `StreamEventBuffer`.
+  - Каталог и переносы: >200 сессий/сообщений CLI и App без пропусков и дублей, фоновое удержание длинного хода `send_native_message`, `IDE → Antigravity CLI` (`continue_in` / `first_message_draft`, 2 последовательные маски секретов, две вкладки `send_draft`, сверка без создания 2-й сессии), `Antigravity CLI → IDE` (`copy_chat`), `Antigravity App → IDE` (`limited_export`, без использования FTS как полной истории) и строгий отказ `422` на `move_*` при `concurrent_write_guard != verified`.
+- **Оставшиеся ограничения:**
+  - Живые платные модельные ходы на реальном `agy.exe` (выбор модели, живые подтверждения инструментов, живой >60с ответ) не запускались (0 внешних LLM-вызовов).
+  - `context_handoff`, `full_import`, `archive_session`/`restore_session` и `concurrent_write_guard` для Antigravity CLI и App остаются `unsupported`.
+  - Чтение бинарного Protobuf `steps.step_payload` (`step_format=0`) в Antigravity App не подтверждено (`limited_export`); запись через `agentapi` требует явного `ANTIGRAVITY_LS_ADDRESS`, а создание пустого чата без prompt не поддерживается (`create_session: unsupported`).

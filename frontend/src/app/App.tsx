@@ -10,6 +10,7 @@ import {
 import {
   nativeChatsApi,
   type SourceFilter,
+  type SourceKind,
   type UnifiedProjectItem,
 } from '../api/native_chats'
 import { chatsApi, projectsApi, type Project } from '../api/projects'
@@ -47,7 +48,7 @@ function normalizePathKey(value: string | null | undefined): string {
 }
 
 function compositeSessionKey(
-  sourceKind: 'ide' | 'codex' | 'opencode',
+  sourceKind: SourceKind,
   profileId: string | null | undefined,
   sessionId: string,
 ): string {
@@ -501,6 +502,7 @@ function SignedInShell({
           sessionKind: 'main',
           archived: false,
           provenance: null,
+          metadata: null,
         })
       } else {
         setSelectedNativeSession(null)
@@ -566,6 +568,7 @@ function SignedInShell({
               sessionKind: matchedSession.session_kind ?? 'main',
               archived: Boolean(matchedSession.archived),
               provenance: matchedSession.provenance ?? null,
+              metadata: matchedSession.metadata ?? null,
             })
           }
         }

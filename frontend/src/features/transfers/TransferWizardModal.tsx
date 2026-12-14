@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiSchemas } from '../../api/generated'
 import {
+  isSourceKind,
   nativeChatsApi,
   type NativeSessionPage,
   type SourceKind,
@@ -592,11 +593,17 @@ function buildTargetOptions(
   ]
   for (const profile of harnesses) {
     if (profile.archived) continue
+    const isAntigravityApp =
+      profile.harness_kind === 'antigravity' &&
+      String(profile.settings?.client_variant ?? 'cli').toLowerCase() === 'app'
+    const kindLabel = isAntigravityApp
+      ? 'Antigravity App · эксп.'
+      : SOURCE_KIND_LABELS[profile.harness_kind]
     options.push({
       key: sourceOptionKey(profile.harness_kind, profile.id),
       kind: profile.harness_kind,
       profileId: profile.id,
-      label: `${profile.name} (${SOURCE_KIND_LABELS[profile.harness_kind]})`,
+      label: `${profile.name} (${kindLabel})`,
     })
   }
   return options
@@ -646,7 +653,7 @@ function extractOpenTarget(
     raw && typeof raw.target_kind === 'string'
       ? raw.target_kind
       : item.target_kind
-  if (rawKind !== 'ide' && rawKind !== 'codex' && rawKind !== 'opencode') {
+  if (typeof rawKind !== 'string' || !isSourceKind(rawKind)) {
     return null
   }
   const sessionId =
@@ -1013,6 +1020,13 @@ export function TransferPreviewStep({
   const availableModes = new Set<TransferMode>(preview.available_modes)
   const fullImportUnavailable = !availableModes.has('full_import')
   const modeWarnings = preview.mode_warnings ?? []
+  const previewWarnings = preview.warnings ?? []
+  const isLimitedExport =
+    Boolean(preview.limited_export) ||
+    previewWarnings.some((warning) => /limited_export/i.test(warning))
+  const hasSchemaMismatch = previewWarnings.some((warning) =>
+    /schema_version_mismatch/i.test(warning),
+  )
   const blockReasons = preview.block_reasons ?? []
   const archiveBlockReasons = preview.archive_block_reasons ?? []
   const workspaceWarnings = preview.workspace_diff?.warnings ?? []
@@ -1053,6 +1067,9 @@ export function TransferPreviewStep({
     preview.operation.startsWith('move_') &&
     selectedMode !== null &&
     selectedMode !== 'full_import'
+  const moveBlockedByArchiveOrLimited =
+    preview.operation.startsWith('move_') &&
+    (preview.archive_eligible === false || isLimitedExport)
   const isContinueInMode =
     operation === 'continue_in' ||
     selectedMode === 'context_handoff' ||
@@ -1076,6 +1093,7 @@ export function TransferPreviewStep({
     !effectiveUnappliedRedactions &&
     !hasRedactionFailure &&
     !moveOperationNeedsContinueRecalc &&
+    !moveBlockedByArchiveOrLimited &&
     !needsEmptyConfirmation
 
   return (
@@ -1271,12 +1289,38 @@ export function TransferPreviewStep({
         </div>
       )}
 
+      {(isLimitedExport || hasSchemaMismatch) && (
+        <div className="council-degraded-banner" role="alert">
+          <strong>
+            {hasSchemaMismatch
+              ? 'Несовместимая версия схемы источника (schema_version_mismatch)'
+              : 'Ограниченный экспорт истории (limited_export)'}
+          </strong>
+          <p style={{ margin: '4px 0 0' }}>
+            {isLimitedExport
+              ? 'Источник не предоставляет полную переписку (например, Antigravity App хранит шаги в бинарном формате Protobuf). Перенос с архивированием оригиналов (move_chat) заблокирован; локальные метаданные и сохранённая история в Agents IDE остаются доступны.'
+              : 'Версия схемы базы источника отличается от поддерживаемой. Полный перенос истории недоступен.'}
+          </p>
+          {previewWarnings.length > 0 && (
+            <ul style={{ margin: '6px 0 0', paddingLeft: '18px' }}>
+              {previewWarnings.map((warning, idx) => (
+                <li key={idx}>{warning}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       {isContinueInMode && (
         <div className="probe-summary" role="status">
           <strong>Режим «Продолжить в…»</strong>
           <p className="hint" style={{ margin: '4px 0 0' }}>
             Режим «Продолжить в…»: исходный чат останется активным,
-            архивирование недоступно.
+            архивирование недоступно. Полная история остаётся в Agents IDE, а в{' '}
+            {SOURCE_KIND_LABELS[preview.target_kind]} передаётся только
+            {selectedMode === 'first_message_draft'
+              ? ' черновик первого сообщения с контекстом (отправляется вручную).'
+              : ' контекст для продолжения диалога.'}
           </p>
         </div>
       )}
@@ -2898,7 +2942,10 @@ function TransferWizardContent({
       redactionApplyFailed ||
       previewHasRedactionNotApplied(preview) ||
       hasUnappliedRootMappings ||
-      (preview.operation.startsWith('move_') && selectedMode !== 'full_import')
+      (preview.operation.startsWith('move_') &&
+        (selectedMode !== 'full_import' ||
+          preview.archive_eligible === false ||
+          Boolean(preview.limited_export)))
     ) {
       return
     }

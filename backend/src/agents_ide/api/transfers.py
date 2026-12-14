@@ -65,6 +65,24 @@ class SendNativeTurnRequest(ApiModel):
     model: str | None = Field(default=None, max_length=256)
 
 
+class ResolveNativePermissionRequest(ApiModel):
+    decision: (
+        Literal[
+            "allow",
+            "approve",
+            "allow_once",
+            "allow_always",
+            "deny",
+            "reject",
+            "reject_once",
+            "reject_always",
+            "cancel",
+        ]
+        | None
+    ) = None
+    option_id: str | None = Field(default=None, max_length=256)
+
+
 class InspectWorkspaceRequest(ApiModel):
     path: str = Field(min_length=1, max_length=1024)
     source_path: str | None = Field(default=None, max_length=1024)
@@ -207,6 +225,17 @@ def send_native_turn_endpoint(
 
 
 @router.get(
+    "/harness_profiles/{profile_id}/sessions/{session_id}/turns",
+    response_model=list[NativeTurnRecord],
+)
+def list_native_turns_endpoint(
+    profile_id: str,
+    session_id: str,
+) -> list[NativeTurnRecord]:
+    return native_chats.list_native_turns(profile_id, session_id)
+
+
+@router.get(
     "/harness_profiles/{profile_id}/sessions/{session_id}/turns/{turn_id}",
     response_model=NativeTurnRecord,
 )
@@ -218,13 +247,34 @@ def get_native_turn_endpoint(
     return native_chats.get_native_turn(profile_id, session_id, turn_id)
 
 
+@router.post(
+    "/harness_profiles/{profile_id}/sessions/{session_id}/turns/{turn_id}/permissions/{request_id}",
+    response_model=NativeTurnRecord,
+)
+def resolve_native_turn_permission_endpoint(
+    profile_id: str,
+    session_id: str,
+    turn_id: str,
+    request_id: str,
+    payload: ResolveNativePermissionRequest,
+) -> NativeTurnRecord:
+    return native_chats.resolve_native_turn_permission(
+        profile_id,
+        session_id,
+        turn_id,
+        request_id,
+        decision=payload.decision,
+        option_id=payload.option_id,
+    )
+
+
 # ------------------------------------------------------------------ Unified Catalog & Inspection
 
 
 @router.get("/catalog/projects", response_model=UnifiedProjectList)
 def list_unified_projects_endpoint(
     session: SessionDep,
-    source_filter: Literal["all", "ide", "codex", "opencode"] = Query(default="all"),
+    source_filter: Literal["all", "ide", "codex", "opencode", "antigravity"] = Query(default="all"),
     profile_id: str | None = Query(default=None),
     include_hidden: bool = Query(default=False),
 ) -> UnifiedProjectList:
@@ -240,7 +290,7 @@ def list_unified_projects_endpoint(
 @router.get("/catalog/sessions", response_model=NativeSessionPage)
 def list_unified_sessions_endpoint(
     session: SessionDep,
-    source_filter: Literal["all", "ide", "codex", "opencode"] = Query(default="all"),
+    source_filter: Literal["all", "ide", "codex", "opencode", "antigravity"] = Query(default="all"),
     profile_id: str | None = Query(default=None),
     local_project_id: str | None = Query(default=None),
     cwd: str | None = Query(default=None),

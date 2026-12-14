@@ -41,7 +41,12 @@ def _chunk(kind: str, payload: dict[str, Any]) -> _Chunk | None:
     if kind == "attempt.text_delta":
         path = ("text",)
     elif kind == "agent.output_delta":
-        path = ("details", "delta")
+        if isinstance(payload.get("details"), dict) and isinstance(
+            payload["details"].get("delta"), str
+        ):
+            path = ("details", "delta")
+        elif payload.get("harness") == "antigravity" and isinstance(payload.get("text"), str):
+            path = ("text",)
     elif kind == "agent.native_event":
         native = payload.get("native_type", "")
         if not isinstance(native, str):
@@ -69,6 +74,23 @@ def _chunk(kind: str, payload: dict[str, Any]) -> _Chunk | None:
                         if snapshot
                         else ("payload", "properties", "delta")
                     )
+        elif payload.get("harness") == "antigravity" and native in {
+            "agent_message_chunk",
+            "agent_thought_chunk",
+        }:
+            envelope = payload.get("payload")
+            if not isinstance(envelope, dict):
+                return None
+            update = envelope.get("update")
+            if not isinstance(update, dict):
+                return None
+            content = update.get("content")
+            if isinstance(content, dict) and isinstance(content.get("text"), str):
+                path = ("payload", "update", "content", "text")
+            elif isinstance(content, str):
+                path = ("payload", "update", "content")
+            elif isinstance(update.get("text"), str):
+                path = ("payload", "update", "text")
     if not path:
         return None
     body = deepcopy(payload)

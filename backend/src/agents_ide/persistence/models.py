@@ -209,7 +209,9 @@ class ProviderConnection(Base):
 class HarnessProfile(Base):
     __tablename__ = "harness_profiles"
     __table_args__ = (
-        CheckConstraint("harness_kind IN ('codex','opencode')", name="ck_harness_kind"),
+        CheckConstraint(
+            "harness_kind IN ('codex','opencode','antigravity')", name="ck_harness_kind"
+        ),
         UniqueConstraint("name", name="uq_harness_name"),
     )
 
@@ -774,7 +776,7 @@ class HarnessProjectBinding(Base):
         Index("ix_harness_project_bindings_local_project", "local_project_id"),
         Index("ix_harness_project_bindings_profile", "harness_profile_id"),
         CheckConstraint(
-            "source_kind IN ('ide','codex','opencode')",
+            "source_kind IN ('ide','codex','opencode','antigravity')",
             name="ck_harness_project_bindings_source_kind",
         ),
         CheckConstraint(
@@ -812,7 +814,7 @@ class HarnessSessionIndex(Base):
         Index("ix_harness_session_index_store_cwd", "store_id", "cwd"),
         Index("ix_harness_session_index_store_parent", "store_id", "parent_external_session_id"),
         CheckConstraint(
-            "harness_kind IN ('ide','codex','opencode')",
+            "harness_kind IN ('ide','codex','opencode','antigravity')",
             name="ck_harness_session_index_kind",
         ),
         CheckConstraint(

@@ -1,9 +1,25 @@
+import { queryOptions } from '@tanstack/react-query'
 import { request } from './client'
 import type { ApiSchemas } from './generated'
 
-export type SourceKind = 'ide' | 'codex' | 'opencode'
+export type HarnessKind = 'codex' | 'opencode' | 'antigravity'
+export type SourceKind = 'ide' | HarnessKind
 export type SourceFilter = 'all' | SourceKind
 export type SessionKind = 'main' | 'branch' | 'service'
+
+export const HARNESS_KIND_LABELS: Record<HarnessKind, string> = {
+  codex: 'Codex',
+  opencode: 'OpenCode',
+  antigravity: 'Antigravity',
+}
+
+export function isHarnessSourceKind(value: string): value is HarnessKind {
+  return value === 'codex' || value === 'opencode' || value === 'antigravity'
+}
+
+export function isSourceKind(value: string): value is SourceKind {
+  return value === 'ide' || isHarnessSourceKind(value)
+}
 
 export type UnifiedProjectList = ApiSchemas['UnifiedProjectList']
 export type UnifiedProjectItem = ApiSchemas['UnifiedProjectItem']
@@ -16,6 +32,8 @@ export type NativeMessagePage = ApiSchemas['NativeMessagePage']
 export type NativeMessageItem = ApiSchemas['NativeMessageItem']
 export type NativeMessagePart = ApiSchemas['NativeMessagePart']
 export type NativeTurnRecord = ApiSchemas['NativeTurnRecord']
+export type ResolveNativePermissionRequest =
+  ApiSchemas['ResolveNativePermissionRequest']
 export type CreateNativeSessionRequest =
   ApiSchemas['CreateNativeSessionRequest']
 export type SendNativeTurnRequest = ApiSchemas['SendNativeTurnRequest']
@@ -166,6 +184,17 @@ export const nativeChatsApi = {
     )
   },
 
+  listNativeTurns(
+    profileId: string,
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<NativeTurnRecord[]> {
+    return request<NativeTurnRecord[]>(
+      `/harness_profiles/${encodeURIComponent(profileId)}/sessions/${encodeURIComponent(sessionId)}/turns`,
+      withSignal(signal),
+    )
+  },
+
   sendTurn(
     profileId: string,
     sessionId: string,
@@ -191,6 +220,22 @@ export const nativeChatsApi = {
     )
   },
 
+  resolveNativeTurnPermission(
+    profileId: string,
+    sessionId: string,
+    turnId: string,
+    requestId: string,
+    body: ResolveNativePermissionRequest,
+    csrf: string,
+    signal?: AbortSignal,
+  ): Promise<NativeTurnRecord> {
+    return request<NativeTurnRecord>(
+      `/harness_profiles/${encodeURIComponent(profileId)}/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/permissions/${encodeURIComponent(requestId)}`,
+      { method: 'POST', body: JSON.stringify(body), ...withSignal(signal) },
+      csrf,
+    )
+  },
+
   inspectWorkspace(
     body: InspectWorkspaceRequest,
     csrf: string,
@@ -202,4 +247,145 @@ export const nativeChatsApi = {
       csrf,
     )
   },
+}
+
+export function listNativeTurns(
+  profileId: string,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<NativeTurnRecord[]> {
+  return nativeChatsApi.listNativeTurns(profileId, sessionId, signal)
+}
+
+export function resolveNativeTurnPermission(
+  profileId: string,
+  sessionId: string,
+  turnId: string,
+  requestId: string,
+  body: ResolveNativePermissionRequest,
+  csrf: string,
+  signal?: AbortSignal,
+): Promise<NativeTurnRecord> {
+  return nativeChatsApi.resolveNativeTurnPermission(
+    profileId,
+    sessionId,
+    turnId,
+    requestId,
+    body,
+    csrf,
+    signal,
+  )
+}
+
+export function isNativeTurnActive(status: string | undefined): boolean {
+  if (!status) return false
+  return [
+    'accepted',
+    'queued',
+    'pending',
+    'running',
+    'in_progress',
+    'started',
+    'waiting_permission',
+  ].includes(status.toLowerCase())
+}
+
+export function hasPendingNativePermissions(
+  turn: NativeTurnRecord | null | undefined,
+): boolean {
+  return Boolean(
+    turn?.pending_permissions && turn.pending_permissions.length > 0,
+  )
+}
+
+export function isNativeTurnRecoverableOrActive(
+  turn: NativeTurnRecord | null | undefined,
+): boolean {
+  if (!turn) return false
+  return isNativeTurnActive(turn.status) || hasPendingNativePermissions(turn)
+}
+
+export function selectRecoveredNativeTurn(
+  turns: NativeTurnRecord[] | undefined,
+  profileId: string,
+  sessionId: string,
+): NativeTurnRecord | null {
+  if (!turns || turns.length === 0) return null
+  for (const turn of turns) {
+    if (turn.profile_id !== profileId || turn.session_id !== sessionId) {
+      continue
+    }
+    if (isNativeTurnRecoverableOrActive(turn)) {
+      return turn
+    }
+  }
+  return null
+}
+
+export function selectEffectiveNativeTurn(
+  scopedActiveTurn: NativeTurnRecord | null,
+  recoveredActiveTurn: NativeTurnRecord | null,
+): NativeTurnRecord | null {
+  if (
+    scopedActiveTurn &&
+    (isNativeTurnRecoverableOrActive(scopedActiveTurn) ||
+      !recoveredActiveTurn ||
+      recoveredActiveTurn.turn_id === scopedActiveTurn.turn_id)
+  ) {
+    return scopedActiveTurn
+  }
+  return recoveredActiveTurn
+}
+
+export function upsertNativeTurn(
+  turns: NativeTurnRecord[] | undefined,
+  turn: NativeTurnRecord,
+): NativeTurnRecord[] {
+  if (!turns || turns.length === 0) return [turn]
+  const index = turns.findIndex((item) => item.turn_id === turn.turn_id)
+  if (index === -1) return [turn, ...turns]
+  const next = turns.slice()
+  next[index] = turn
+  return next
+}
+
+export function nativeTurnsQueryOptions(profileId: string, sessionId: string) {
+  return queryOptions({
+    queryKey: ['native_turns', profileId, sessionId] as const,
+    queryFn: ({ signal }) =>
+      nativeChatsApi.listNativeTurns(profileId, sessionId, signal),
+    enabled: Boolean(profileId && sessionId),
+    staleTime: 0,
+    refetchOnMount: 'always' as const,
+  })
+}
+
+export function nativeTurnPollQueryOptions(
+  profileId: string,
+  sessionId: string,
+  effectiveActiveTurn: NativeTurnRecord | null,
+) {
+  return queryOptions({
+    queryKey: [
+      'native-turn',
+      profileId,
+      sessionId,
+      effectiveActiveTurn?.turn_id ?? '',
+    ] as const,
+    queryFn: ({ signal }) =>
+      nativeChatsApi.getTurn(
+        profileId,
+        sessionId,
+        effectiveActiveTurn!.turn_id,
+        signal,
+      ),
+    enabled: Boolean(
+      effectiveActiveTurn &&
+      isNativeTurnRecoverableOrActive(effectiveActiveTurn),
+    ),
+    refetchInterval: (query) => {
+      const latestTurn = query.state.data ?? effectiveActiveTurn
+      return isNativeTurnRecoverableOrActive(latestTurn) ? 1500 : false
+    },
+  })
 }

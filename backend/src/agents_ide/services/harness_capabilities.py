@@ -9,6 +9,7 @@ import os
 import queue
 import re
 import secrets
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -16,6 +17,7 @@ import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 from pydantic import Field
 from sqlalchemy.orm import Session
@@ -29,10 +31,15 @@ from agents_ide.adapters.catalog import (
     OpenCodeCatalogAdapter,
     compute_store_id,
 )
+from agents_ide.adapters.catalog_antigravity import (
+    AntigravityAppCatalogAdapter,
+    AntigravityCliCatalogAdapter,
+)
 from agents_ide.domain.common import utc_datetime
 from agents_ide.domain.schemas import (
     HarnessCapabilityReport as _BaseHarnessCapabilityReport,
 )
+from agents_ide.engine import antigravity_runtime
 from agents_ide.engine.codex_runtime import CodexRuntime
 from agents_ide.engine.opencode_runtime import server_environment
 from agents_ide.errors import AppError
@@ -100,25 +107,58 @@ def _profile_store_id(kind: str, settings: Mapping[str, Any]) -> str:
             server_url=str(base_url) if isinstance(base_url, str) and base_url else None,
             data_dir=str(data_dir) if isinstance(data_dir, str) and data_dir else None,
         )
+    if kind == "antigravity":
+        return compute_store_id("antigravity", settings=dict(settings))
     return compute_store_id("ide")
+
+
+def _antigravity_variant(settings: Mapping[str, Any] | None) -> str:
+    raw = (settings or {}).get("client_variant")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip().lower()
+    return "cli"
 
 
 def _store_fingerprint(kind: str, settings_json: str | None) -> str:
     """Hash store identity and store-relevant settings to invalidate stale reports."""
     settings = _parse_settings(settings_json)
     store_id = _profile_store_id(kind, settings)
-    relevant = {
-        "kind": kind,
-        "store_id": store_id,
-        "codex_home": settings.get("codex_home"),
-        "data_dir": settings.get("data_dir"),
-        "opencode_data_dir": settings.get("opencode_data_dir"),
-        "base_url": settings.get("base_url"),
-        "server_url": settings.get("server_url"),
-        "env_codex_home": os.environ.get("CODEX_HOME") if kind == "codex" else None,
-        "env_xdg_data_home": os.environ.get("XDG_DATA_HOME") if kind == "opencode" else None,
-        "env_xdg_config_home": os.environ.get("XDG_CONFIG_HOME") if kind == "opencode" else None,
-    }
+    if kind == "antigravity":
+        raw_csrf = settings.get("ls_csrf_token")
+        csrf_present = isinstance(raw_csrf, str) and bool(raw_csrf.strip())
+        csrf_sha256 = (
+            hashlib.sha256(raw_csrf.strip().encode("utf-8")).hexdigest()
+            if isinstance(raw_csrf, str) and raw_csrf.strip()
+            else None
+        )
+        relevant: dict[str, Any] = {
+            "kind": kind,
+            "store_id": store_id,
+            "client_variant": _antigravity_variant(settings),
+            "gemini_dir": settings.get("gemini_dir"),
+            "app_data_dir": settings.get("app_data_dir"),
+            "ls_address": settings.get("ls_address"),
+            "sandbox": settings.get("sandbox"),
+            "cloud_code_endpoint": settings.get("cloud_code_endpoint"),
+            "has_ls_csrf_token": csrf_present,
+            "ls_csrf_token_sha256": csrf_sha256,
+            "env_gemini_dir": os.environ.get("GEMINI_DIR"),
+        }
+    else:
+        relevant = {
+            "kind": kind,
+            "store_id": store_id,
+            "codex_home": settings.get("codex_home"),
+            "data_dir": settings.get("data_dir"),
+            "opencode_data_dir": settings.get("opencode_data_dir"),
+            "base_url": settings.get("base_url"),
+            "server_url": settings.get("server_url"),
+            "env_codex_home": os.environ.get("CODEX_HOME") if kind == "codex" else None,
+            "env_xdg_data_home": os.environ.get("XDG_DATA_HOME") if kind == "opencode" else None,
+            "env_xdg_config_home": (
+                os.environ.get("XDG_CONFIG_HOME") if kind == "opencode" else None
+            ),
+        }
     encoded = json.dumps(relevant, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -127,13 +167,57 @@ def _default_transfer_capabilities() -> dict[str, TransferCapabilityStatus]:
     return {key: "unverified" for key in TRANSFER_CAPABILITY_KEYS}
 
 
-def _empty(kind: str, *, store_id: str | None = None) -> HarnessCapabilityReport:
+def _empty(
+    kind: str,
+    *,
+    store_id: str | None = None,
+    settings: Mapping[str, Any] | None = None,
+) -> HarnessCapabilityReport:
+    if kind == "antigravity":
+        variant = _antigravity_variant(settings)
+        if variant == "app":
+            keys = [
+                "list_sessions",
+                "read_full_history",
+                "create_session",
+                "send_turn",
+                "structured_output",
+                "model_catalog",
+            ]
+            transport: Literal["acp", "codex_app_server", "antigravity_acp", "antigravity_app"] = (
+                "antigravity_app"
+            )
+        else:
+            keys = [
+                "prompt",
+                "load_session",
+                "list_sessions",
+                "resume_session",
+                "cancel",
+                "permission_request",
+                "image_prompts",
+                "structured_output",
+                "model_catalog",
+            ]
+            transport = "antigravity_acp"
+        return HarnessCapabilityReport(
+            status="untested",
+            transport=transport,
+            capabilities={key: "unverified" for key in keys},
+            notes=[],
+            store_id=store_id,
+            transfer_capabilities=_default_transfer_capabilities(),
+            transfer_notes=[],
+            transfer_verified_at=None,
+        )
+
     keys = ["initialize", "resume_session", "permission_requests", "write_isolation"]
     keys.extend(["image_prompts"] if kind == "opencode" else ["model_catalog"])
     return HarnessCapabilityReport(
         status="untested",
         transport="acp" if kind == "opencode" else "codex_app_server",
         capabilities={key: "unverified" for key in keys},
+        notes=[],
         store_id=store_id,
         transfer_capabilities=_default_transfer_capabilities(),
         transfer_notes=[],
@@ -156,14 +240,14 @@ def read_report(session: Session, harness_id: str) -> HarnessCapabilityReport:
     settings = _parse_settings(profile.settings_json)
     store_id = _profile_store_id(profile.harness_kind, settings)
     if not profile.capability_report_json:
-        return _empty(profile.harness_kind, store_id=store_id)
+        return _empty(profile.harness_kind, store_id=store_id, settings=settings)
     saved = json.loads(profile.capability_report_json)
-    expected_fp = fingerprint(profile.harness_kind, profile.executable_path)
+    expected_fp = fingerprint(profile.harness_kind, profile.executable_path, settings=settings)
     expected_store_fp = _store_fingerprint(profile.harness_kind, profile.settings_json)
     if saved.get("fingerprint") != expected_fp or (
         "store_fingerprint" in saved and saved["store_fingerprint"] != expected_store_fp
     ):
-        report = _empty(profile.harness_kind, store_id=store_id)
+        report = _empty(profile.harness_kind, store_id=store_id, settings=settings)
         report.status = "stale"
         report.detail = "Установка или конфигурация изменилась. Повторите проверку."
         return report
@@ -242,7 +326,214 @@ def _acp_initialize(executable: str, workspace: Path) -> dict[str, Any]:
         group.close()
 
 
-def _observe(kind: str, executable: str, report: HarnessCapabilityReport) -> None:
+def _inspect_app_index_readonly(
+    store_root: Path,
+) -> tuple[bool, int | None, str | None]:
+    """Inspect Antigravity App conversation_summaries.db strictly read-only.
+
+    Returns ``(ok, user_version, diagnostic_note)``. Never creates or mutates any file.
+    """
+    db_path = store_root / "conversation_summaries.db"
+    if not db_path.is_file():
+        return (
+            False,
+            None,
+            "Индекс Antigravity App (conversation_summaries.db) не найден в указанном хранилище.",
+        )
+    encoded = quote(db_path.resolve().as_posix(), safe="/:")
+    uri = f"file:{encoded}?mode=ro"
+    try:
+        conn = sqlite3.connect(uri, uri=True, timeout=2.0)
+        try:
+            conn.execute("PRAGMA query_only = ON;")
+            row = conn.execute("PRAGMA user_version").fetchone()
+            version = int(row[0]) if row is not None else 0
+            supported_ver = antigravity_runtime.SUPPORTED_APP_DB_USER_VERSION
+            if version != supported_ver:
+                return (
+                    False,
+                    version,
+                    f"Неподдерживаемая версия схемы conversation_summaries.db: "
+                    f"user_version={version} "
+                    f"(поддерживается user_version={supported_ver}).",
+                )
+            tables = {
+                str(r[0])
+                for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
+                ).fetchall()
+            }
+            if "conversation_summaries" not in tables:
+                return (
+                    False,
+                    version,
+                    "В conversation_summaries.db отсутствует таблица conversation_summaries.",
+                )
+            return True, version, None
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        return (
+            False,
+            None,
+            "Не удалось открыть conversation_summaries.db в режиме только чтения "
+            f"({type(exc).__name__}).",
+        )
+
+
+def _observe_antigravity_cli(
+    executable: str,
+    workspace: Path,
+    report: HarnessCapabilityReport,
+    settings: Mapping[str, Any],
+) -> None:
+    probe_cfg: dict[str, Any] = {"client_variant": "cli", "permission_mode": "default"}
+    for key in ("gemini_dir", "app_data_dir", "cloud_code_endpoint", "extra_args"):
+        if key in settings and settings[key] is not None:
+            probe_cfg[key] = settings[key]
+
+    runtime = antigravity_runtime.AntigravityRuntime.start(
+        executable=executable,
+        workspace_path=workspace,
+        settings=probe_cfg,
+        start_timeout=PROBE_TIMEOUT,
+    )
+    try:
+        report.protocol_version = runtime.protocol_version
+        agent_info = runtime.agent_info
+        agent_caps = runtime.agent_capabilities
+        raw_auth = runtime.auth_methods
+        version = agent_info.get("version") if isinstance(agent_info, dict) else None
+        if isinstance(version, str) and version.strip() and version.isprintable():
+            report.version = version.strip()[:128]
+        elif runtime.server_version and runtime.server_version.isprintable():
+            report.version = runtime.server_version[:128]
+    finally:
+        runtime.close()
+
+    if report.version is None:
+        cli_ver = antigravity_runtime.fetch_antigravity_version(executable)
+        if isinstance(cli_ver, str) and cli_ver.isprintable():
+            report.version = cli_ver[:128]
+
+    methods: list[str] = []
+    for entry in raw_auth:
+        if (
+            isinstance(entry, dict)
+            and isinstance(entry.get("id"), str)
+            and re.fullmatch(r"[a-zA-Z0-9._:/-]{1,100}", entry["id"])
+        ):
+            methods.append(entry["id"])
+    report.auth_methods = list(dict.fromkeys(methods))[:32]
+
+    prompt_caps = agent_caps.get("promptCapabilities")
+    if not isinstance(prompt_caps, dict):
+        prompt_caps = {}
+    session_caps = agent_caps.get("sessionCapabilities")
+    if not isinstance(session_caps, dict):
+        session_caps = {}
+
+    load_supported = agent_caps.get("loadSession") is True or (
+        "load" in session_caps and session_caps.get("load") is not False
+    )
+    list_supported = "list" in session_caps and session_caps.get("list") is not False
+    resume_supported = "resume" in session_caps and session_caps.get("resume") is not False
+
+    report.capabilities["prompt"] = "verified"
+    report.capabilities["load_session"] = "verified" if load_supported else "unsupported"
+    report.capabilities["list_sessions"] = "verified" if list_supported else "unsupported"
+    report.capabilities["resume_session"] = "verified" if resume_supported else "unsupported"
+    report.capabilities["cancel"] = "advertised"
+    report.capabilities["permission_request"] = "advertised"
+    report.capabilities["image_prompts"] = (
+        "advertised" if prompt_caps.get("image") is True else "unsupported"
+    )
+    report.capabilities["structured_output"] = (
+        "advertised" if prompt_caps.get("structuredOutput") is True else "unverified"
+    )
+    report.capabilities["model_catalog"] = "advertised"
+
+    notes: list[str] = []
+    if not load_supported:
+        notes.append("ACP-сервер не объявил loadSession; воспроизведение истории ограничено.")
+    if not list_supported:
+        notes.append("ACP-сервер не объявил sessionCapabilities.list.")
+    if "close" in session_caps and session_caps.get("close") is not False:
+        notes.append("Поддерживается session/close (не является обратимым архивированием).")
+    report.notes = notes
+
+
+def _observe_antigravity_app(
+    executable: str | None,
+    workspace: Path,
+    report: HarnessCapabilityReport,
+    settings: Mapping[str, Any],
+) -> None:
+    supported_ver = antigravity_runtime.SUPPORTED_APP_DB_USER_VERSION
+    notes: list[str] = [
+        (
+            "Экспериментальный профиль Antigravity App: поддерживается read-only чтение индекса "
+            f"conversation_summaries.db (user_version={supported_ver}); "
+            "прямая запись в SQLite запрещена."
+        )
+    ]
+    if executable:
+        path = Path(executable)
+        if executable_problem(executable) is None:
+            env = antigravity_runtime.antigravity_environment()
+            name_lower = path.name.lower()
+            cmd = (
+                [str(path), "-stamp"] if "language_server" in name_lower else [str(path), "--help"]
+            )
+            code, stdout, stderr = antigravity_runtime._run_short_command(
+                cmd,
+                workspace,
+                env,
+                timeout=antigravity_runtime._VERSION_PROBE_TIMEOUT_SECONDS,
+            )
+            if code is not None:
+                ver = antigravity_runtime._extract_version(stdout or stderr)
+                if ver and ver.isprintable():
+                    report.version = ver[:128]
+            else:
+                notes.append("Исполняемый файл Antigravity App (language_server.exe) не ответил.")
+        else:
+            notes.append(
+                "Путь к language_server.exe недоступен; "
+                "выполнена только read-only проверка индекса."
+            )
+    else:
+        notes.append(
+            "Путь к language_server.exe не задан; доступна только read-only проверка индекса."
+        )
+
+    store_root = antigravity_runtime.resolve_store_root(dict(settings))
+    db_ok, _, db_note = _inspect_app_index_readonly(store_root)
+    if db_note:
+        notes.append(db_note)
+
+    has_ls_address = isinstance(settings.get("ls_address"), str) and bool(
+        str(settings["ls_address"]).strip()
+    )
+    report.capabilities["list_sessions"] = "verified" if db_ok else "unverified"
+    report.capabilities["read_full_history"] = "unverified"
+    report.capabilities["create_session"] = "unsupported"
+    report.capabilities["send_turn"] = "advertised" if has_ls_address else "unsupported"
+    report.capabilities["structured_output"] = "unsupported"
+    report.capabilities["model_catalog"] = "unsupported"
+    notes.append(
+        "Antigravity App agentapi new-conversation требует немедленной отправки первого "
+        "сообщения модели и не поддерживает создание пустого диалога."
+    )
+    report.notes = notes
+
+
+def _observe(
+    kind: str,
+    executable: str,
+    report: HarnessCapabilityReport,
+    settings: Mapping[str, Any] | None = None,
+) -> None:
     with tempfile.TemporaryDirectory(prefix="agents-ide-capabilities-") as directory:
         workspace = Path(directory)
         if kind == "codex":
@@ -254,6 +545,13 @@ def _observe(kind: str, executable: str, report: HarnessCapabilityReport) -> Non
                 report.capabilities.update(initialize="verified", model_catalog="verified")
             finally:
                 runtime.close()
+            return
+        if kind == "antigravity":
+            cfg = dict(settings or {})
+            if _antigravity_variant(cfg) == "app":
+                _observe_antigravity_app(executable or None, workspace, report, cfg)
+            else:
+                _observe_antigravity_cli(executable, workspace, report, cfg)
             return
         body = _acp_initialize(executable, workspace)
     capabilities = body.get("agentCapabilities", {})
@@ -289,14 +587,15 @@ def probe(session: Session, harness_id: str) -> HarnessCapabilityReport:
     settings_json = profile.settings_json
     settings = _parse_settings(settings_json)
     store_id = _profile_store_id(kind, settings)
-    expected = fingerprint(kind, executable)
+    expected = fingerprint(kind, executable, settings=settings)
     expected_store = _store_fingerprint(kind, settings_json)
     prior = profile.capability_report_json
 
     # Carry forward previously verified transfer capabilities if neither the
-    # executable nor the store configuration has changed.
+    # executable, observed version, nor the store configuration has changed.
     preserved_transfer: (
         tuple[
+            str | None,
             str | None,
             dict[str, TransferCapabilityStatus],
             list[str],
@@ -318,6 +617,7 @@ def probe(session: Session, harness_id: str) -> HarnessCapabilityReport:
                     status != "unverified" for status in prior_report.transfer_capabilities.values()
                 ):
                     preserved_transfer = (
+                        prior_report.version,
                         prior_report.store_id or store_id,
                         dict(prior_report.transfer_capabilities),
                         list(prior_report.transfer_notes),
@@ -325,16 +625,20 @@ def probe(session: Session, harness_id: str) -> HarnessCapabilityReport:
                     )
 
     session.rollback()
-    report = _empty(kind, store_id=store_id)
-    problem = executable_problem(executable)
-    if problem or not executable:
+    report = _empty(kind, store_id=store_id, settings=settings)
+    is_antigravity_app = kind == "antigravity" and _antigravity_variant(settings) == "app"
+    problem = None if is_antigravity_app and not executable else executable_problem(executable)
+    if not is_antigravity_app and (problem or not executable):
         report.status, report.detail = "failed", problem
     else:
         try:
-            _observe(kind, executable, report)
+            if kind == "antigravity":
+                _observe(kind, executable or "", report, settings=settings)
+            else:
+                _observe(kind, executable or "", report)
             report.status = "ok"
         except (AppError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-            report = _empty(kind, store_id=store_id)
+            report = _empty(kind, store_id=store_id, settings=settings)
             report.status = "failed"
             is_timeout = isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) or (
                 isinstance(exc, AppError) and "timeout" in exc.code
@@ -345,17 +649,19 @@ def probe(session: Session, harness_id: str) -> HarnessCapabilityReport:
                 else "Harness не подтвердила инициализацию выбранного протокола."
             )
     if report.status == "ok" and preserved_transfer is not None:
-        (
-            report.store_id,
-            report.transfer_capabilities,
-            report.transfer_notes,
-            report.transfer_verified_at,
-        ) = preserved_transfer
+        prior_version, prev_store_id, prev_caps, prev_notes, prev_verified_at = preserved_transfer
+        if prior_version is None or report.version is None or prior_version == report.version:
+            report.store_id = prev_store_id
+            report.transfer_capabilities = prev_caps
+            report.transfer_notes = prev_notes
+            report.transfer_verified_at = prev_verified_at
     report.tested_at = utc_datetime()
     begin_write(session)
     session.refresh(profile)
+    latest_settings = _parse_settings(profile.settings_json)
     if profile.archived_at is not None or (
-        expected != fingerprint(profile.harness_kind, profile.executable_path)
+        expected
+        != fingerprint(profile.harness_kind, profile.executable_path, settings=latest_settings)
         or expected_store != _store_fingerprint(profile.harness_kind, profile.settings_json)
         or prior != profile.capability_report_json
     ):
@@ -378,10 +684,17 @@ def _isolated_probe_env(root: Path) -> dict[str, str]:
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
         "CODEX_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
         "OPENCODE_SERVER_PASSWORD",
         "OPENCODE_SERVER_USERNAME",
         "OPENCODE_CONFIG",
         "OPENCODE_CONFIG_CONTENT",
+        "ANTIGRAVITY_LS_ADDRESS",
+        "ANTIGRAVITY_CSRF_TOKEN",
+        "GEMINI_DIR",
+        "CLOUD_CODE_ENDPOINT",
+        "ANTIGRAVITY_CLOUD_CODE_ENDPOINT",
         "HTTP_PROXY",
         "HTTPS_PROXY",
         "ALL_PROXY",
@@ -396,6 +709,7 @@ def _isolated_probe_env(root: Path) -> dict[str, str]:
         "xdg_state",
         "xdg_cache",
         "codex_home",
+        "gemini",
     ):
         (root / sub).mkdir(parents=True, exist_ok=True)
     env.update(
@@ -408,6 +722,7 @@ def _isolated_probe_env(root: Path) -> dict[str, str]:
         XDG_STATE_HOME=str(root / "xdg_state"),
         XDG_CACHE_HOME=str(root / "xdg_cache"),
         CODEX_HOME=str(root / "codex_home"),
+        GEMINI_DIR=str(root / "gemini"),
         OPENCODE_DISABLE_AUTOUPDATE="true",
         OPENCODE_DISABLE_SHARE="true",
         OPENCODE_DISABLE_MODELS_FETCH="true",
@@ -420,6 +735,7 @@ def _build_isolated_adapter(
     executable: str,
     workspace: Path,
     env: dict[str, str],
+    settings: Mapping[str, Any] | None = None,
 ) -> HarnessCatalogAdapter:
     if kind == "codex":
         return CodexCatalogAdapter(
@@ -436,7 +752,105 @@ def _build_isolated_adapter(
             workspace_path=str(workspace),
             timeout=PROBE_TIMEOUT,
         )
+    if kind == "antigravity":
+        variant = _antigravity_variant(settings)
+        if variant == "app":
+            return AntigravityAppCatalogAdapter(
+                executable=executable or None,
+                settings=dict(settings or {"client_variant": "app"}),
+                timeout=PROBE_TIMEOUT,
+            )
+        iso_settings: dict[str, Any] = {
+            "client_variant": "cli",
+            "permission_mode": "default",
+            "gemini_dir": env["GEMINI_DIR"],
+            "app_data_dir": "antigravity-cli",
+            "cloud_code_endpoint": "http://127.0.0.1:1",
+        }
+        return AntigravityCliCatalogAdapter(
+            executable,
+            settings=iso_settings,
+            workspace_path=str(workspace),
+            timeout=PROBE_TIMEOUT,
+        )
     raise CatalogUnsupportedError("unsupported_harness_kind", f"Unsupported harness kind: {kind}")
+
+
+def _probe_app_transfer_capabilities(
+    executable: str | None,
+    settings: Mapping[str, Any],
+) -> tuple[dict[str, TransferCapabilityStatus], list[str]]:
+    """Inspect Antigravity App transfer capabilities strictly read-only without mutating SQLite."""
+    caps: dict[str, TransferCapabilityStatus] = _default_transfer_capabilities()
+    notes: list[str] = []
+    cfg = dict(settings)
+    cfg["client_variant"] = "app"
+    store_root = antigravity_runtime.resolve_store_root(cfg)
+    db_ok, _, db_note = _inspect_app_index_readonly(store_root)
+
+    adapter = AntigravityAppCatalogAdapter(
+        executable=executable,
+        settings=cfg,
+        timeout=PROBE_TIMEOUT,
+    )
+    try:
+        if db_ok:
+            adapter.list_projects(limit=5)
+            adapter.list_sessions(archived=False, limit=10)
+            if any(
+                d.get("code")
+                in {"schema_version_mismatch", "schema_table_missing", "schema_columns_missing"}
+                for d in adapter.diagnostics
+            ):
+                caps["list_projects"] = "unverified"
+                caps["list_sessions"] = "unverified"
+                for diag in adapter.diagnostics:
+                    msg = diag.get("message")
+                    if isinstance(msg, str) and msg:
+                        notes.append(msg)
+            else:
+                caps["list_projects"] = "verified"
+                caps["list_sessions"] = "verified"
+                supported_ver = antigravity_runtime.SUPPORTED_APP_DB_USER_VERSION
+                notes.append(
+                    "Подтверждено read-only чтение индекса Antigravity App "
+                    f"(conversation_summaries.db user_version={supported_ver})."
+                )
+        else:
+            caps["list_projects"] = "unverified"
+            caps["list_sessions"] = "unverified"
+            if db_note:
+                notes.append(db_note)
+    except (CatalogError, AppError, OSError, ValueError) as exc:
+        caps["list_projects"] = "unverified"
+        caps["list_sessions"] = "unverified"
+        notes.append(
+            f"Read-only проверка индекса Antigravity App завершилась ошибкой: {type(exc).__name__}."
+        )
+    finally:
+        adapter.close()
+
+    caps["read_history"] = "unverified"
+    notes.append(
+        "Чтение полной истории Antigravity App не подтверждено (бинарный Protobuf step_format=0; "
+        "conversations_fts не используется как полный экспорт)."
+    )
+    caps["create_session"] = "unsupported"
+    caps["first_message_draft"] = "unsupported"
+    notes.append(
+        "Antigravity App agentapi new-conversation требует немедленной отправки первого "
+        "сообщения модели и не поддерживает создание пустого диалога или черновика."
+    )
+    caps["import_with_roles"] = "unsupported"
+    caps["context_handoff"] = "unsupported"
+    caps["archive_session"] = "unsupported"
+    caps["restore_session"] = "unsupported"
+    caps["concurrent_write_guard"] = "unsupported"
+    notes.append(
+        "Клиент не поддерживает атомарный контроль конкурентной записи при архивировании "
+        "(доступно только копирование)."
+    )
+    return caps, notes
 
 
 def _verify_transfer_roundtrip(
@@ -447,6 +861,7 @@ def _verify_transfer_roundtrip(
     caps: dict[str, TransferCapabilityStatus] = _default_transfer_capabilities()
     notes: list[str] = []
     ws_str = str(workspace)
+    is_antigravity = adapter.source_kind() == "antigravity"
 
     # 1. list_projects
     try:
@@ -468,8 +883,31 @@ def _verify_transfer_roundtrip(
         )
         if created.external_session_id:
             created_sid = created.external_session_id
-            caps["create_session"] = "verified"
-            caps["first_message_draft"] = "verified"
+            if is_antigravity:
+                draft_ver = adapter.verify_session(
+                    session_id=created_sid,
+                    expected_cwd=ws_str,
+                    expected_messages=[],
+                    mode="first_message_draft",
+                )
+                if draft_ver.passed and draft_ver.checked_via_separate_connection:
+                    caps["create_session"] = "verified"
+                    caps["first_message_draft"] = "verified"
+                    if not draft_ver.visible_in_listing:
+                        notes.append(
+                            "Antigravity CLI скрывает пустые сессии (0 ходов) из session/list "
+                            "до отправки первого сообщения."
+                        )
+                else:
+                    caps["create_session"] = "advertised"
+                    caps["first_message_draft"] = "advertised"
+                    notes.append(
+                        "Session created, but separate-process ACP verification failed "
+                        f"({','.join(draft_ver.mismatches) or 'unverified'})."
+                    )
+            else:
+                caps["create_session"] = "verified"
+                caps["first_message_draft"] = "verified"
     except CatalogUnsupportedError:
         caps["create_session"] = "unsupported"
         caps["first_message_draft"] = "unsupported"
@@ -492,7 +930,20 @@ def _verify_transfer_roundtrip(
         try:
             sess = adapter.get_session(created_sid)
             adapter.list_messages(created_sid, limit=10)
-            if sess is not None:
+            if is_antigravity:
+                _, _, read_warnings = adapter.read_all_messages(created_sid)
+                has_limited = any(w.get("code") == "limited_export" for w in read_warnings)
+                if has_limited:
+                    caps["read_history"] = "advertised"
+                    notes.append(
+                        "Воспроизведение истории через session/load ограничено (limited_export)."
+                    )
+                elif sess is not None:
+                    caps["read_history"] = "verified"
+                else:
+                    caps["read_history"] = "advertised"
+                    notes.append("Session metadata could not be read back after creation.")
+            elif sess is not None:
                 caps["read_history"] = "verified"
             else:
                 caps["read_history"] = "advertised"
@@ -659,12 +1110,12 @@ def probe_transfer_capabilities(
     settings_json = profile.settings_json
     settings = _parse_settings(settings_json)
     store_id = _profile_store_id(kind, settings)
-    expected = fingerprint(kind, executable)
+    expected = fingerprint(kind, executable, settings=settings)
     expected_store = _store_fingerprint(kind, settings_json)
     prior = profile.capability_report_json
 
     # Preserve previously observed handshake fields if the installation hasn't changed.
-    report = _empty(kind, store_id=store_id)
+    report = _empty(kind, store_id=store_id, settings=settings)
     if prior:
         with contextlib.suppress(ValueError, KeyError):
             saved = json.loads(prior)
@@ -676,50 +1127,88 @@ def probe_transfer_capabilities(
     # Release SQLite transaction before spawning any external harness processes.
     session.rollback()
 
-    problem = None if adapter_factory is not None else executable_problem(executable)
-    if problem or (adapter_factory is None and not executable):
-        report.status = "failed"
-        report.detail = problem or "Исполняемый файл harness не указан."
-        report.transfer_capabilities = _default_transfer_capabilities()
-        report.transfer_notes = ["Executable is unavailable for isolated transfer probe."]
+    is_antigravity_app = kind == "antigravity" and _antigravity_variant(settings) == "app"
+    if is_antigravity_app and adapter_factory is None:
+        transfer_caps, notes = _probe_app_transfer_capabilities(executable, settings)
+        report.transfer_capabilities = transfer_caps
+        report.transfer_notes = notes
+        report.transfer_verified_at = time.time()
+        report.store_id = store_id
+        if report.status in {"untested", "stale"} and any(
+            v == "verified" for v in transfer_caps.values()
+        ):
+            report.status = "ok"
+            report.detail = None
     else:
-        factory = adapter_factory or _build_isolated_adapter
-        with tempfile.TemporaryDirectory(
-            prefix="agents-ide-transfer-probe-", ignore_cleanup_errors=True
-        ) as directory:
-            root = Path(directory)
-            workspace = root / "workspace"
-            workspace.mkdir(parents=True, exist_ok=True)
-            isolated_env = _isolated_probe_env(root)
-            adapter: HarnessCatalogAdapter | None = None
-            try:
-                adapter = factory(kind, executable or "", workspace, isolated_env)
-                transfer_caps, notes = _verify_transfer_roundtrip(adapter, workspace)
-                report.transfer_capabilities = transfer_caps
-                report.transfer_notes = notes
-                report.transfer_verified_at = time.time()
-                report.store_id = store_id
-                if report.status in {"untested", "stale"} and any(
-                    v == "verified" for v in transfer_caps.values()
-                ):
-                    report.status = "ok"
-                    report.detail = None
-            except (AppError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-                report.transfer_capabilities = _default_transfer_capabilities()
-                report.transfer_notes = [f"Isolated transfer probe failed: {type(exc).__name__}"]
-                if report.status == "untested":
-                    report.status = "failed"
-                    report.detail = "Не удалось выполнить изолированную проверку переноса."
-            finally:
-                if adapter is not None:
-                    with contextlib.suppress(Exception):
-                        adapter.close()
+        problem = None if adapter_factory is not None else executable_problem(executable)
+        if problem or (adapter_factory is None and not executable):
+            report.status = "failed"
+            report.detail = problem or "Исполняемый файл harness не указан."
+            report.transfer_capabilities = _default_transfer_capabilities()
+            report.transfer_notes = ["Executable is unavailable for isolated transfer probe."]
+        else:
+            with tempfile.TemporaryDirectory(
+                prefix="agents-ide-transfer-probe-", ignore_cleanup_errors=True
+            ) as directory:
+                root = Path(directory)
+                workspace = root / "workspace"
+                workspace.mkdir(parents=True, exist_ok=True)
+                isolated_env = _isolated_probe_env(root)
+                adapter: HarnessCatalogAdapter | None = None
+                try:
+                    if adapter_factory is not None:
+                        adapter = adapter_factory(kind, executable or "", workspace, isolated_env)
+                    elif kind == "antigravity":
+                        adapter = _build_isolated_adapter(
+                            kind,
+                            executable or "",
+                            workspace,
+                            isolated_env,
+                            settings=settings,
+                        )
+                    else:
+                        adapter = _build_isolated_adapter(
+                            kind,
+                            executable or "",
+                            workspace,
+                            isolated_env,
+                        )
+                    transfer_caps, notes = _verify_transfer_roundtrip(adapter, workspace)
+                    report.transfer_capabilities = transfer_caps
+                    report.transfer_notes = notes
+                    report.transfer_verified_at = time.time()
+                    report.store_id = store_id
+                    if report.status in {"untested", "stale"} and any(
+                        v == "verified" for v in transfer_caps.values()
+                    ):
+                        report.status = "ok"
+                        report.detail = None
+                except (
+                    AppError,
+                    OSError,
+                    ValueError,
+                    RuntimeError,
+                    subprocess.SubprocessError,
+                ) as exc:
+                    report.transfer_capabilities = _default_transfer_capabilities()
+                    report.transfer_notes = [
+                        f"Isolated transfer probe failed: {type(exc).__name__}"
+                    ]
+                    if report.status == "untested":
+                        report.status = "failed"
+                        report.detail = "Не удалось выполнить изолированную проверку переноса."
+                finally:
+                    if adapter is not None:
+                        with contextlib.suppress(Exception):
+                            adapter.close()
 
     report.tested_at = utc_datetime()
     begin_write(session)
     session.refresh(profile)
+    latest_settings = _parse_settings(profile.settings_json)
     if profile.archived_at is not None or (
-        expected != fingerprint(profile.harness_kind, profile.executable_path)
+        expected
+        != fingerprint(profile.harness_kind, profile.executable_path, settings=latest_settings)
         or expected_store != _store_fingerprint(profile.harness_kind, profile.settings_json)
         or prior != profile.capability_report_json
     ):

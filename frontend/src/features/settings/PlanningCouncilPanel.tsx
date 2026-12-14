@@ -139,8 +139,9 @@ function CouncilDefaultsForm({
           }}
         />
         <p className="hint">
-          Можно выбрать агента Codex/OpenCode, LLM или группу с приоритетами и
-          расписаниями. Перед запуском состав можно изменить.
+          Можно выбрать агента Codex, OpenCode или Antigravity CLI, LLM или
+          группу с приоритетами и расписаниями. Перед запуском состав можно
+          изменить.
         </p>
         {resources.error || save.error ? (
           <p role="alert">{launchError(resources.error ?? save.error)}</p>

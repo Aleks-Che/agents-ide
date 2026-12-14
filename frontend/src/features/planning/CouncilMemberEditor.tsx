@@ -113,7 +113,9 @@ export function CouncilMemberEditor({
             }}
           >
             <option value="llm">LLM</option>
-            <option value="agent">Агент (Codex/OpenCode)</option>
+            <option value="agent">
+              Агент (Codex / OpenCode / Antigravity)
+            </option>
           </select>
         </label>
       ) : null}
@@ -187,8 +189,9 @@ export function CouncilMemberEditor({
             </select>
           </label>
           <p className="hint">
-            На Windows поддерживаются Codex в режиме чтения и OpenCode без
-            инструментов. Каждый участник получает отдельную сессию.
+            На Windows поддерживаются Codex в режиме чтения, OpenCode без
+            инструментов и Antigravity CLI в режиме планирования (plan). Каждый
+            участник получает отдельную сессию.
           </p>
         </>
       ) : (

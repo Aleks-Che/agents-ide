@@ -1040,13 +1040,13 @@ def test_migration_0029_to_0030_preserves_chats_active_runs_apis_and_constraints
     finally:
         engine_pre.dispose()
 
-    # Step 3: Upgrade to 0030_harness_transfers & boot full FastAPI app against migrated DB
+    # Step 3: Upgrade to head (0030_harness_transfers + 0031_antigravity_harness) & boot app
     migrate(settings)
     engine_post = create_database(settings)
     try:
         with engine_post.connect() as conn:
             post_rev = conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar()
-            assert post_rev == "0030_harness_transfers"
+            assert post_rev == "0031_antigravity_harness"
             post_tables = set(sa_inspect(conn).get_table_names())
             assert {
                 "harness_project_bindings",

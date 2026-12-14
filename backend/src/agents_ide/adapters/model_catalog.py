@@ -54,4 +54,14 @@ def parameters_for(
         raise AppError(
             "configuration_invalid", "Параметры не подтверждены каталогом выбранной модели", 422
         )
-    return {"effort" if harness == "codex" else "variant": params["reasoning_effort"]}
+    if harness == "codex":
+        return {"effort": params["reasoning_effort"]}
+    if harness == "opencode":
+        return {"variant": params["reasoning_effort"]}
+    if harness == "antigravity":
+        return {"effort": params["reasoning_effort"]}
+    raise AppError(
+        "configuration_invalid",
+        f"Неподдерживаемый harness для параметров модели: {harness}",
+        422,
+    )

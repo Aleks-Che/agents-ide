@@ -1,8 +1,9 @@
-"""Harness profile service (Codex, OpenCode, future kinds)."""
+"""Harness profile service (Codex, OpenCode, Antigravity)."""
 
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from agents_ide.adapters.model_catalog import CatalogModels
 from agents_ide.domain.common import assert_safe_name, new_id, to_json, utc_now
 from agents_ide.domain.schemas import (
     HarnessCatalogModel,
@@ -27,14 +29,130 @@ from agents_ide.security.native_credentials import fingerprint
 from agents_ide.services.mapping import ensure_unique, get_or_404, harness_from_model
 from agents_ide.services.transactions import begin_write
 
-_catalog_locks = {kind: threading.Lock() for kind in ("codex", "opencode")}
+logger = logging.getLogger(__name__)
+
+_catalog_locks = {kind: threading.Lock() for kind in ("codex", "opencode", "antigravity")}
+
+_ANTIGRAVITY_VARIANT_SPECS: tuple[tuple[str, str, str, dict[str, Any]], ...] = (
+    (
+        "cli",
+        "agents-ide:installed-harness:antigravity:cli",
+        "Antigravity CLI",
+        {
+            "client_variant": "cli",
+            "permission_mode": "default",
+            "auto_approve": False,
+            "sandbox": False,
+        },
+    ),
+    (
+        "app",
+        "agents-ide:installed-harness:antigravity:app",
+        "Antigravity App (экспериментальный)",
+        {
+            "client_variant": "app",
+            "permission_mode": "default",
+            "auto_approve": False,
+        },
+    ),
+)
+
+
+def _profile_settings(model: HarnessProfileModel) -> dict[str, Any]:
+    if not model.settings_json:
+        return {}
+    try:
+        parsed = json.loads(model.settings_json)
+        return parsed if isinstance(parsed, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _default_permission_mode(kind: str) -> str:
+    if kind == "codex":
+        return "read_only"
+    if kind == "opencode":
+        return "native"
+    if kind == "antigravity":
+        return "default"
+    raise AppError("configuration_invalid", f"Unsupported harness kind: {kind}", 409)
+
+
+def _validate_profile_settings(
+    kind: str, settings: dict[str, Any], *, execution_for_cli: bool
+) -> None:
+    from agents_ide.engine import antigravity_runtime, codex_runtime, opencode_runtime
+
+    if kind == "codex":
+        codex_runtime.validate_settings(settings, execution=execution_for_cli)
+    elif kind == "opencode":
+        opencode_runtime.validate_settings(settings, execution=execution_for_cli)
+    elif kind == "antigravity":
+        antigravity_runtime.validate_settings(settings, execution=False)
+    else:
+        raise AppError("configuration_invalid", f"Unsupported harness kind: {kind}", 409)
+
+
+def _antigravity_missing_executable_detail(settings: dict[str, Any]) -> str:
+    variant = str(settings.get("client_variant") or "cli").strip().lower()
+    if variant == "app":
+        return (
+            "Исполняемый файл Antigravity App (language_server.exe) не найден или не задан. "
+            "Установите Antigravity App или укажите пользовательский путь к language_server.exe."
+        )
+    return (
+        "Исполняемый файл Antigravity CLI (agy.exe) не найден или не задан. "
+        "Установите Antigravity CLI или укажите пользовательский путь к agy.exe."
+    )
+
+
+def _normalize_antigravity_models(raw_models: Any) -> CatalogModels:
+    if isinstance(raw_models, CatalogModels):
+        return raw_models
+    meta_by_id: dict[str, dict[str, Any]] = {}
+    if isinstance(raw_models, (list, tuple)):
+        for entry in raw_models:
+            if isinstance(entry, str) and entry.strip():
+                meta_by_id[entry.strip()] = {"source": "native_catalog"}
+            elif isinstance(entry, dict):
+                mid = entry.get("id")
+                if not isinstance(mid, str) or not mid.strip():
+                    continue
+                raw_meta_val = entry.get("metadata")
+                raw_meta: dict[str, Any] = raw_meta_val if isinstance(raw_meta_val, dict) else {}
+                item_meta: dict[str, Any] = {
+                    "source": str(raw_meta.get("source") or "native_catalog"),
+                }
+                efforts = raw_meta.get("reasoning_efforts") or entry.get("reasoning_efforts")
+                if isinstance(efforts, list) and all(isinstance(e, str) for e in efforts):
+                    item_meta["reasoning_efforts"] = list(efforts)
+                ctx_win = raw_meta.get("context_window") or entry.get("context_window")
+                if type(ctx_win) is int and ctx_win > 0:
+                    item_meta["context_window"] = ctx_win
+                meta_by_id[mid.strip()] = item_meta
+    return CatalogModels(meta_by_id)
 
 
 def discover_harnesses(session: Session) -> list[HarnessProfile]:
     """One shared settings record per installed harness; keep legacy references intact."""
-    from agents_ide.services.harness_discovery import discover_executables, native_executable
+    from agents_ide.services.harness_discovery import (
+        discover_antigravity_variants,
+        discover_executables,
+        native_executable,
+    )
 
-    executables = discover_executables()
+    try:
+        executables = discover_executables()
+    except (OSError, RuntimeError, ValueError, AppError) as exc:
+        logger.warning("harness.discover_executables_failed error=%s", type(exc).__name__)
+        executables = {}
+
+    try:
+        antigravity_variants = discover_antigravity_variants()
+    except (OSError, RuntimeError, ValueError, AppError) as exc:
+        logger.warning("harness.discover_antigravity_failed error=%s", type(exc).__name__)
+        antigravity_variants = {}
+
     begin_write(session)
     rows = list(
         session.scalars(
@@ -43,65 +161,143 @@ def discover_harnesses(session: Session) -> list[HarnessProfile]:
             )
         )
     )
-    discovered = []
+    discovered: list[HarnessProfile] = []
     for kind, name in (("codex", "Codex"), ("opencode", "OpenCode")):
-        active = [row for row in rows if row.harness_kind == kind and row.archived_at is None]
-        executable = executables.get(kind) or next(
-            (
-                r.executable_path
-                for r in active
-                if r.executable_path and native_executable(Path(r.executable_path))
-            ),
-            None,
-        )
-        if executable is None:
-            continue
-        identity = uuid5(NAMESPACE_URL, f"agents-ide:installed-harness:{kind}").hex
-        model = next((r for r in rows if r.id == identity), None)
-        if model is None and active:
-            # Stable across executable upgrades, including installations that
-            # previously had several model-specific profiles.
-            model = active[0]
-        if model is None:
-            now = utc_now()
-            used_names = {r.name for r in rows}
-            title = name
-            suffix = 1
-            while title in used_names:
-                suffix += 1
-                title = f"{name} {suffix}"
-            model = HarnessProfileModel(
-                id=identity,
-                name=title,
-                harness_kind=kind,
-                executable_path=executable,
-                settings_json=to_json(
-                    {
-                        "permission_mode": "read_only" if kind == "codex" else "native",
-                    }
+        try:
+            active = [row for row in rows if row.harness_kind == kind and row.archived_at is None]
+            executable = executables.get(kind) or next(
+                (
+                    r.executable_path
+                    for r in active
+                    if r.executable_path and native_executable(Path(r.executable_path))
                 ),
-                catalog_models_json="[]",
-                catalog_metadata_json="{}",
-                catalog_fingerprint=fingerprint(kind, executable),
-                catalog_ttl_seconds=900,
-                version=1,
-                created_at=now,
-                updated_at=now,
+                None,
             )
-            session.add(model)
-        elif model.executable_path != executable or model.archived_at is not None:
-            model.executable_path = executable
-            model.archived_at = None
-            model.catalog_fingerprint = None
-        settings = json.loads(model.settings_json)
-        if settings.get("permission_mode") is None:
-            settings["permission_mode"] = "read_only" if kind == "codex" else "native"
-            model.settings_json = to_json(settings)
-            model.version += 1
-            model.updated_at = utc_now()
-        invalidate_native_catalog(session, model)
-        session.flush()
-        discovered.append(harness_from_model(model))
+            if executable is None:
+                continue
+            identity = uuid5(NAMESPACE_URL, f"agents-ide:installed-harness:{kind}").hex
+            model = next((r for r in rows if r.id == identity), None)
+            if model is None and active:
+                # Stable across executable upgrades, including installations that
+                # previously had several model-specific profiles.
+                model = active[0]
+            default_mode = _default_permission_mode(kind)
+            if model is None:
+                now = utc_now()
+                used_names = {r.name for r in rows}
+                title = name
+                suffix = 1
+                while title in used_names:
+                    suffix += 1
+                    title = f"{name} {suffix}"
+                default_settings = {"permission_mode": default_mode}
+                model = HarnessProfileModel(
+                    id=identity,
+                    name=title,
+                    harness_kind=kind,
+                    executable_path=executable,
+                    settings_json=to_json(default_settings),
+                    catalog_models_json="[]",
+                    catalog_metadata_json="{}",
+                    catalog_fingerprint=fingerprint(kind, executable, settings=default_settings),
+                    catalog_ttl_seconds=900,
+                    version=1,
+                    created_at=now,
+                    updated_at=now,
+                )
+                session.add(model)
+                rows.append(model)
+            elif model.executable_path != executable or model.archived_at is not None:
+                model.executable_path = executable
+                model.archived_at = None
+                model.catalog_fingerprint = None
+            settings = _profile_settings(model)
+            if settings.get("permission_mode") is None:
+                settings["permission_mode"] = default_mode
+                model.settings_json = to_json(settings)
+                model.version += 1
+                model.updated_at = utc_now()
+            invalidate_native_catalog(session, model)
+            session.flush()
+            discovered.append(harness_from_model(model))
+        except (OSError, RuntimeError, ValueError, AppError) as exc:
+            logger.warning("harness.discover_failed kind=%s error=%s", kind, type(exc).__name__)
+
+    for variant, seed, name, default_settings in _ANTIGRAVITY_VARIANT_SPECS:
+        try:
+            variant_info = antigravity_variants.get(variant) or {}
+            active_variant = [
+                row
+                for row in rows
+                if row.harness_kind == "antigravity"
+                and row.archived_at is None
+                and str(_profile_settings(row).get("client_variant") or "cli").strip().lower()
+                == variant
+            ]
+            executable = variant_info.get("executable_path") or next(
+                (
+                    r.executable_path
+                    for r in active_variant
+                    if r.executable_path and native_executable(Path(r.executable_path))
+                ),
+                None,
+            )
+            if executable is None:
+                continue
+            identity = uuid5(NAMESPACE_URL, seed).hex
+            model = next((r for r in rows if r.id == identity), None)
+            if model is None and active_variant:
+                model = active_variant[0]
+            if model is None:
+                now = utc_now()
+                used_names = {r.name for r in rows}
+                title = name
+                suffix = 1
+                while title in used_names:
+                    suffix += 1
+                    title = f"{name} {suffix}"
+                cfg = dict(default_settings)
+                model = HarnessProfileModel(
+                    id=identity,
+                    name=title,
+                    harness_kind="antigravity",
+                    executable_path=executable,
+                    settings_json=to_json(cfg),
+                    catalog_models_json="[]",
+                    catalog_metadata_json="{}",
+                    catalog_fingerprint=fingerprint("antigravity", executable, settings=cfg),
+                    catalog_ttl_seconds=900,
+                    version=1,
+                    created_at=now,
+                    updated_at=now,
+                )
+                session.add(model)
+                rows.append(model)
+            elif model.executable_path != executable or model.archived_at is not None:
+                model.executable_path = executable
+                model.archived_at = None
+                model.catalog_fingerprint = None
+            settings = _profile_settings(model)
+            changed = False
+            if settings.get("client_variant") != variant:
+                settings["client_variant"] = variant
+                changed = True
+            if settings.get("permission_mode") is None:
+                settings["permission_mode"] = _default_permission_mode("antigravity")
+                changed = True
+            if changed:
+                model.settings_json = to_json(settings)
+                model.version += 1
+                model.updated_at = utc_now()
+            invalidate_native_catalog(session, model)
+            session.flush()
+            discovered.append(harness_from_model(model))
+        except (OSError, RuntimeError, ValueError, AppError) as exc:
+            logger.warning(
+                "harness.discover_failed kind=antigravity variant=%s error=%s",
+                variant,
+                type(exc).__name__,
+            )
     return discovered
 
 
@@ -129,6 +325,7 @@ def refresh_model_catalog(
 def _recover_missing_executable(session: Session, model: HarnessProfileModel) -> None:
     """Follow installation upgrades without replacing an existing custom binary."""
     from agents_ide.services.harness_discovery import (
+        discover_antigravity_variants,
         discover_executables,
         executable_problem,
         resolve_installation,
@@ -140,12 +337,30 @@ def _recover_missing_executable(session: Session, model: HarnessProfileModel) ->
         return
 
     expected_version = model.version
-    installed = (
-        resolve_installation(model.harness_kind, Path(model.executable_path))
-        if model.executable_path
-        else None
-    )
-    executable = str(installed) if installed else discover_executables().get(model.harness_kind)
+    executable: str | None = None
+    if model.harness_kind == "antigravity":
+        variant = str(_profile_settings(model).get("client_variant") or "cli").strip().lower()
+        if variant == "app":
+            executable = (discover_antigravity_variants().get("app") or {}).get("executable_path")
+        else:
+            installed = (
+                resolve_installation("antigravity", Path(model.executable_path))
+                if model.executable_path
+                else None
+            )
+            executable = (
+                str(installed)
+                if installed
+                else (discover_antigravity_variants().get("cli") or {}).get("executable_path")
+                or discover_executables().get("antigravity")
+            )
+    else:
+        installed = (
+            resolve_installation(model.harness_kind, Path(model.executable_path))
+            if model.executable_path
+            else None
+        )
+        executable = str(installed) if installed else discover_executables().get(model.harness_kind)
     if not executable or executable == model.executable_path:
         return
     begin_write(session)
@@ -161,6 +376,11 @@ def _recover_missing_executable(session: Session, model: HarnessProfileModel) ->
 def create_harness(session: Session, payload: HarnessProfileCreate) -> HarnessProfile:
     begin_write(session)
     assert_safe_name(payload.name)
+    _validate_profile_settings(
+        payload.harness_kind,
+        payload.settings,
+        execution_for_cli="permission_mode" in payload.settings,
+    )
     now = utc_now()
     model = HarnessProfileModel(
         id=new_id(),
@@ -169,7 +389,9 @@ def create_harness(session: Session, payload: HarnessProfileCreate) -> HarnessPr
         executable_path=payload.executable_path,
         settings_json=to_json(payload.settings),
         catalog_models_json="[]",
-        catalog_fingerprint=fingerprint(payload.harness_kind, payload.executable_path),
+        catalog_fingerprint=fingerprint(
+            payload.harness_kind, payload.executable_path, settings=payload.settings
+        ),
         catalog_metadata_json="{}",
         catalog_fetched_at=None,
         catalog_ttl_seconds=payload.catalog_ttl_seconds,
@@ -219,7 +441,9 @@ def get_harness(session: Session, harness_id: str) -> HarnessProfile:
 
 
 def invalidate_native_catalog(session: Session, model: HarnessProfileModel) -> None:
-    current = fingerprint(model.harness_kind, model.executable_path)
+    current = fingerprint(
+        model.harness_kind, model.executable_path, settings=_profile_settings(model)
+    )
     if model.catalog_fingerprint == current:
         return
     begin_write(session)
@@ -236,7 +460,7 @@ def invalidate_native_catalog(session: Session, model: HarnessProfileModel) -> N
 
 def model_catalog_is_verified(model: HarnessProfileModel) -> bool:
     return model.catalog_fetched_at is not None and model.catalog_fingerprint == fingerprint(
-        model.harness_kind, model.executable_path
+        model.harness_kind, model.executable_path, _profile_settings(model)
     )
 
 
@@ -277,15 +501,12 @@ def update_harness(
         model.last_test_status = None
         model.last_test_at = None
     if payload.settings is not None:
-        from agents_ide.engine import codex_runtime, opencode_runtime
-
-        validator = (
-            codex_runtime.validate_settings
-            if model.harness_kind == "codex"
-            else opencode_runtime.validate_settings
+        _validate_profile_settings(
+            model.harness_kind,
+            payload.settings,
+            execution_for_cli="permission_mode" in payload.settings,
         )
-        validator(payload.settings, execution="permission_mode" in payload.settings)
-        previous_settings = json.loads(model.settings_json)
+        previous_settings = _profile_settings(model)
         default_model = payload.settings.get("default_model")
         if default_model is not None and not isinstance(default_model, str):
             raise AppError("harness_model_unavailable", "Выберите модель из каталога harness", 422)
@@ -369,8 +590,8 @@ def probe_harness(
 ) -> HarnessProbe:
     """Probe a harness server attached to a profile.
 
-    OpenCode 6A and Codex 6B are probeable. The probe is an explicit user
-    action; the catalog is never accepted as proof of access.
+    OpenCode 6A, Codex 6B, and Antigravity are probeable. The probe is an
+    explicit user action; the catalog is never accepted as proof of access.
     """
 
     from datetime import UTC, datetime
@@ -378,7 +599,7 @@ def probe_harness(
     model = get_or_404(session, HarnessProfileModel, harness_id)
     if model.archived_at is not None:
         raise AppError("harness_archived", "Архивный профиль недоступен", 409)
-    if model.harness_kind not in {"opencode", "codex"}:
+    if model.harness_kind not in {"opencode", "codex", "antigravity"}:
         detail = f"Harness kind {model.harness_kind} is not probeable yet"
         record_probe_result(session, model, "failed", None, detail)
         return HarnessProbe(
@@ -387,9 +608,14 @@ def probe_harness(
             detail=detail,
             tested_at=datetime.now(tz=UTC),
         )
+    settings = _profile_settings(model)
     executable = str(model.executable_path or "")
     if not executable:
-        detail = "executable_path is required for probe"
+        detail = (
+            _antigravity_missing_executable_detail(settings)
+            if model.harness_kind == "antigravity"
+            else "executable_path is required for probe"
+        )
         record_probe_result(session, model, "failed", None, detail)
         return HarnessProbe(
             status="failed",
@@ -399,15 +625,14 @@ def probe_harness(
         )
     expected_version = model.version
     harness_kind = model.harness_kind
-    expected_fingerprint = fingerprint(harness_kind, executable)
-    settings = json.loads(model.settings_json)
+    expected_fingerprint = fingerprint(harness_kind, executable, settings=settings)
     session.rollback()  # No DB lock or read snapshot while a process starts.
     try:
         if harness_kind == "opencode":
             from agents_ide.engine import opencode_runtime
 
             version, models = opencode_runtime.probe_executable(executable, settings)
-        else:
+        elif harness_kind == "codex":
             import tempfile
 
             from agents_ide.engine import codex_runtime
@@ -418,17 +643,38 @@ def probe_harness(
                 version, models = codex_runtime.probe_executable(
                     executable, Path(probe_dir), settings
                 )
+        elif harness_kind == "antigravity":
+            from agents_ide.engine import antigravity_runtime
+
+            if not Path(executable).is_file():
+                raise AppError(
+                    "antigravity_executable_missing",
+                    _antigravity_missing_executable_detail(settings),
+                    409,
+                )
+            version, raw_models = antigravity_runtime.probe_executable(
+                executable,
+                settings=settings,
+            )
+            models = _normalize_antigravity_models(raw_models)
+        else:
+            raise AppError(
+                "configuration_invalid", f"Unsupported harness kind: {harness_kind}", 409
+            )
         detail = f"{len(models)} models discovered; model execution and write isolation unverified"
     except (AppError, OSError, ValueError, RuntimeError, httpx.HTTPError) as exc:
-        version, models = None, ()
-        code = exc.code if isinstance(exc, AppError) else type(exc).__name__
-        detail = f"{harness_kind} probe failed: {code}"
+        version, models = None, CatalogModels({})
+        if isinstance(exc, AppError) and exc.code == "antigravity_executable_missing":
+            detail = exc.message
+        else:
+            code = exc.code if isinstance(exc, AppError) else type(exc).__name__
+            detail = f"{harness_kind} probe failed: {code}"
     begin_write(session)
     model = get_or_404(session, HarnessProfileModel, harness_id)
     session.refresh(model)
     if model.version != expected_version or model.archived_at is not None:
         raise AppError("version_conflict", "Profile changed during probe", 409)
-    if fingerprint(harness_kind, executable) != expected_fingerprint:
+    if fingerprint(harness_kind, executable, settings=settings) != expected_fingerprint:
         raise AppError("version_conflict", "Native credentials changed during probe", 409)
     if version is None:
         record_probe_result(session, model, "failed", None, detail)
@@ -481,7 +727,7 @@ def profile_payload_for_export(model: HarnessProfileModel) -> dict[str, Any]:
         "name": model.name,
         "harness_kind": model.harness_kind,
         "executable_path": model.executable_path,
-        "settings": json.loads(model.settings_json or "{}"),
+        "settings": _profile_settings(model),
         "catalog_models": json.loads(model.catalog_models_json or "[]"),
         "version": model.version,
         "archived": model.archived_at is not None,

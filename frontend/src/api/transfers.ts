@@ -44,12 +44,15 @@ export const ACTIVE_TRANSFER_STATES = new Set<string>([
   'restoring',
 ])
 
-export const SOURCE_KIND_LABELS: Record<'ide' | 'codex' | 'opencode', string> =
-  {
-    ide: 'Agents IDE',
-    codex: 'Codex',
-    opencode: 'OpenCode',
-  }
+export const SOURCE_KIND_LABELS: Record<
+  'ide' | 'codex' | 'opencode' | 'antigravity',
+  string
+> = {
+  ide: 'Agents IDE',
+  codex: 'Codex',
+  opencode: 'OpenCode',
+  antigravity: 'Antigravity',
+}
 
 export const TRANSFER_OPERATION_LABELS: Record<TransferOperation, string> = {
   copy_chat: 'Копировать чат',

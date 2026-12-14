@@ -9,6 +9,7 @@ import { ApiError } from '../../api/client'
 import type { SidebarActivity } from '../../api/activity'
 import {
   nativeChatsApi,
+  type HarnessKind,
   type NativeSessionItem,
   type NativeSessionPage,
   type SessionKind,
@@ -44,7 +45,7 @@ import type {
 } from '../transfers/TransferWizardModal'
 
 export interface NativeSelectedSession {
-  sourceKind: 'codex' | 'opencode'
+  sourceKind: HarnessKind
   profileId: string
   profileName: string | null
   sessionId: string
@@ -54,6 +55,7 @@ export interface NativeSelectedSession {
   sessionKind: SessionKind
   archived: boolean
   provenance?: Record<string, unknown> | null
+  metadata?: Record<string, unknown> | null
 }
 
 function compositeSessionKey(
@@ -104,9 +106,21 @@ function formatSessionTime(value: number | null | undefined): string {
   return formatTransferTimestamp(value)
 }
 
+function isAntigravityAppProfile(profile: HarnessProfile): boolean {
+  return (
+    profile.harness_kind === 'antigravity' &&
+    String(profile.settings?.client_variant ?? 'cli').toLowerCase() === 'app'
+  )
+}
+
 function sessionSourceBadge(item: NativeSessionItem): string {
   if (item.source_kind === 'ide') return SOURCE_KIND_LABELS.ide
-  const base = SOURCE_KIND_LABELS[item.source_kind]
+  const isAntigravityApp =
+    item.source_kind === 'antigravity' &&
+    item.metadata?.client_variant === 'app'
+  const base = isAntigravityApp
+    ? 'Antigravity App (эксп.)'
+    : SOURCE_KIND_LABELS[item.source_kind]
   return item.profile_name ? `${base} · ${item.profile_name}` : base
 }
 
@@ -399,6 +413,7 @@ export function ChatsPanel({
       sessionKind: item.session_kind ?? 'main',
       archived: Boolean(item.archived),
       provenance: item.provenance ?? null,
+      metadata: item.metadata ?? null,
     })
   }
 
@@ -1170,6 +1185,11 @@ function NativeSessionsList({
                     >
                       {sessionSourceBadge(item)}
                     </span>
+                  ) : item.source_kind === 'antigravity' &&
+                    item.metadata?.client_variant === 'app' ? (
+                    <span className="pill source-badge source-badge-antigravity">
+                      Antigravity App (эксп.)
+                    </span>
                   ) : null}
                   {item.session_kind === 'branch' ? (
                     <span className="pill plain">Ветка</span>
@@ -1280,7 +1300,7 @@ interface TargetProfileChoice {
   label: string
 }
 
-function CreateUnifiedChatDialog({
+export function CreateUnifiedChatDialog({
   sourceFilter,
   selectedProfileId,
   unifiedProject,
@@ -1300,8 +1320,13 @@ function CreateUnifiedChatDialog({
   const csrf = useCsrfToken()
   const [title, setTitle] = useState('')
 
-  const targetChoices = useMemo<TargetProfileChoice[]>(() => {
+  const { targetChoices, skippedAppNames } = useMemo<{
+    targetChoices: TargetProfileChoice[]
+    skippedAppNames: string[]
+  }>(() => {
     const list: TargetProfileChoice[] = []
+    const skippedApp: string[] = []
+    const skippedAppProfileIds = new Set<string>()
     if (sourceFilter === 'all') {
       list.push({
         key: 'ide:local',
@@ -1317,19 +1342,30 @@ function CreateUnifiedChatDialog({
       if (sourceFilter !== 'all' && profile.harness_kind !== sourceFilter) {
         continue
       }
+      if (isAntigravityAppProfile(profile)) {
+        skippedAppProfileIds.add(profile.id)
+        skippedApp.push(profile.name)
+        continue
+      }
       seenProfileIds.add(profile.id)
+      const kindLabel = SOURCE_KIND_LABELS[profile.harness_kind]
       list.push({
         key: `${profile.harness_kind}:${profile.id}`,
         sourceKind: profile.harness_kind,
         profileId: profile.id,
         profileName: profile.name,
-        label: `${profile.name} (${SOURCE_KIND_LABELS[profile.harness_kind]})`,
+        label: `${profile.name} (${kindLabel})`,
       })
     }
     for (const src of unifiedProject.sources ?? []) {
       if (src.source_kind === 'ide' || !src.profile_id) continue
       if (sourceFilter !== 'all' && src.source_kind !== sourceFilter) continue
-      if (seenProfileIds.has(src.profile_id)) continue
+      if (
+        seenProfileIds.has(src.profile_id) ||
+        skippedAppProfileIds.has(src.profile_id)
+      ) {
+        continue
+      }
       seenProfileIds.add(src.profile_id)
       list.push({
         key: `${src.source_kind}:${src.profile_id}`,
@@ -1341,7 +1377,7 @@ function CreateUnifiedChatDialog({
           : SOURCE_KIND_LABELS[src.source_kind],
       })
     }
-    return list
+    return { targetChoices: list, skippedAppNames: skippedApp }
   }, [harnesses, sourceFilter, unifiedProject.sources])
 
   const defaultChoiceKey = useMemo(() => {
@@ -1407,6 +1443,7 @@ function CreateUnifiedChatDialog({
           sessionKind: created.session_kind ?? 'main',
           archived: Boolean(created.archived),
           provenance: created.provenance ?? null,
+          metadata: created.metadata ?? null,
         } satisfies NativeSelectedSession,
       }
     },
@@ -1459,6 +1496,14 @@ function CreateUnifiedChatDialog({
             ))
           )}
         </select>
+        {skippedAppNames.length > 0 ? (
+          <p className="hint" role="status">
+            Профили Antigravity App не поддерживают создание пустых диалогов без
+            отправки первого запроса модели и скрыты из списка (
+            {skippedAppNames.join(', ')}). Используйте Antigravity CLI или
+            перенос в режиме «Черновик первого сообщения».
+          </p>
+        ) : null}
         <label htmlFor="chat-title">Название</label>
         <input
           id="chat-title"

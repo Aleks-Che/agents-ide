@@ -1,15 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { describeError, harnessApi } from '../../api/settings'
+import {
+  describeError,
+  harnessApi,
+  type HarnessCapabilityReport,
+} from '../../api/settings'
 import { formatTransferTimestamp, transfersApi } from '../../api/transfers'
 import { useCsrfToken } from '../../app/session'
 
 const featureNames: Record<string, string> = {
   initialize: 'Инициализация протокола',
+  prompt: 'Отправка сообщений (prompt)',
+  load_session: 'Загрузка сессии',
+  list_sessions: 'Список сессий',
   resume_session: 'Продолжение сессии',
+  cancel: 'Отмена выполнения',
+  permission_request: 'Запросы разрешений',
   permission_requests: 'Запросы разрешений',
   write_isolation: 'Ограничение области записи',
   image_prompts: 'Изображения в запросе',
+  structured_output: 'Структурированный вывод (JSON)',
   model_catalog: 'Получение каталога моделей',
+  read_full_history: 'Чтение полной истории',
+  create_session: 'Создание сессии',
+  send_turn: 'Отправка хода',
 }
 
 const transferFeatureOrder = [
@@ -22,6 +35,7 @@ const transferFeatureOrder = [
   'list_sessions',
   'read_history',
   'create_session',
+  'concurrent_write_guard',
 ] as const
 
 const transferFeatureNames: Record<string, string> = {
@@ -34,6 +48,7 @@ const transferFeatureNames: Record<string, string> = {
   first_message_draft: 'Черновик первого сообщения',
   archive_session: 'Архивирование сессии',
   restore_session: 'Восстановление сессии',
+  concurrent_write_guard: 'Защита от одновременной записи',
 }
 
 const statusNames: Record<string, string> = {
@@ -41,6 +56,141 @@ const statusNames: Record<string, string> = {
   advertised: 'Заявлено',
   unsupported: 'Не поддерживается',
   unverified: 'Не проверено',
+}
+
+const transportLabels: Record<
+  HarnessCapabilityReport['transport'],
+  (protocolVersion?: number | null) => string
+> = {
+  acp: (protocolVersion) =>
+    protocolVersion ? `ACP v${protocolVersion}` : 'ACP',
+  codex_app_server: () => 'Codex App Server',
+  antigravity_acp: (protocolVersion) =>
+    `Antigravity CLI (ACP v${protocolVersion ?? 1})`,
+  antigravity_app: () => 'Antigravity App (экспериментальный)',
+}
+
+function formatCapabilityTransport(
+  report: Pick<HarnessCapabilityReport, 'transport' | 'protocol_version'>,
+): string {
+  const formatter = transportLabels[report.transport]
+  return formatter ? formatter(report.protocol_version) : report.transport
+}
+
+function capabilityStatusClass(status: string): string {
+  if (status === 'verified') return 'pill capability-status-verified'
+  if (status === 'advertised') return 'pill capability-status-advertised'
+  if (status === 'unsupported')
+    return 'pill plain capability-status-unsupported'
+  return 'pill plain capability-status-unverified'
+}
+
+export function HarnessCapabilitiesView({
+  report,
+}: {
+  report: HarnessCapabilityReport | undefined
+}) {
+  const transferCapabilities = report?.transfer_capabilities ?? {}
+  const transferKeys = [
+    ...transferFeatureOrder.filter((key) => key in transferCapabilities),
+    ...Object.keys(transferCapabilities).filter(
+      (key) => !(transferFeatureOrder as readonly string[]).includes(key),
+    ),
+  ]
+  const hasTransferSummary =
+    report !== undefined && report.status !== 'stale' && transferKeys.length > 0
+  const notes = report?.notes ?? []
+  return (
+    <>
+      {report?.status === 'untested' ? (
+        <p className="hint">
+          Проверка установленной версии ещё не выполнялась.
+        </p>
+      ) : null}
+      {report?.detail ? <p role="status">{report.detail}</p> : null}
+      {report?.status === 'ok' ? (
+        <>
+          <p>
+            {formatCapabilityTransport(report)}
+            {' · '}
+            {report.version ?? 'Версия не сообщена'}
+            {report.tested_at
+              ? ` · ${new Date(report.tested_at).toLocaleString('ru-RU')}`
+              : ''}
+          </p>
+          {report.auth_methods?.length ? (
+            <p>Способы входа · {report.auth_methods.join(', ')}</p>
+          ) : null}
+          <ul>
+            {Object.entries(report.capabilities).map(([key, status]) => (
+              <li key={key}>
+                {featureNames[key] ?? key} ·{' '}
+                <span
+                  className={capabilityStatusClass(status)}
+                  data-capability-status={status}
+                >
+                  {statusNames[status] ?? status}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {notes.length > 0 ? (
+        <div className="panel-warning" aria-label="Примечания проверки">
+          <strong>Примечания</strong>
+          <ul>
+            {notes.map((note, idx) => (
+              <li key={idx}>{note}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {report ? (
+        <div className="probe-summary" aria-label="Возможности переноса">
+          <strong>Возможности переноса</strong>
+          {hasTransferSummary ? (
+            <>
+              <p className="muted" style={{ margin: '4px 0' }}>
+                Проверено:{' '}
+                {report.transfer_verified_at
+                  ? formatTransferTimestamp(report.transfer_verified_at)
+                  : 'Не проверено'}
+              </p>
+              <ul>
+                {transferKeys.map((key) => {
+                  const status = transferCapabilities[key]
+                  return (
+                    <li key={key}>
+                      {transferFeatureNames[key] ?? key} ·{' '}
+                      <span
+                        className={capabilityStatusClass(status)}
+                        data-capability-status={status}
+                      >
+                        {statusNames[status] ?? status}
+                      </span>
+                    </li>
+                  )
+                })}
+              </ul>
+              {report.transfer_notes && report.transfer_notes.length > 0 ? (
+                <ul className="muted">
+                  {report.transfer_notes.map((note, idx) => (
+                    <li key={idx}>{note}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </>
+          ) : (
+            <p className="hint" style={{ margin: '4px 0 0' }}>
+              Не проверено. Нажмите «Проверить перенос», чтобы определить
+              поддерживаемые режимы переноса.
+            </p>
+          )}
+        </div>
+      ) : null}
+    </>
+  )
 }
 
 export function HarnessCapabilitiesPanel({
@@ -89,15 +239,6 @@ export function HarnessCapabilitiesPanel({
   })
   const report =
     saved.isFetchedAfterMount && !saved.isError ? saved.data : undefined
-  const transferCapabilities = report?.transfer_capabilities ?? {}
-  const transferKeys = [
-    ...transferFeatureOrder.filter((key) => key in transferCapabilities),
-    ...Object.keys(transferCapabilities).filter(
-      (key) => !(transferFeatureOrder as readonly string[]).includes(key),
-    ),
-  ]
-  const hasTransferSummary =
-    report !== undefined && report.status !== 'stale' && transferKeys.length > 0
   const busy =
     disabled ||
     probe.isPending ||
@@ -129,74 +270,7 @@ export function HarnessCapabilitiesPanel({
           </button>
         </div>
       </header>
-      {report?.status === 'untested' ? (
-        <p className="hint">
-          Проверка установленной версии ещё не выполнялась.
-        </p>
-      ) : null}
-      {report?.detail ? <p role="status">{report.detail}</p> : null}
-      {report?.status === 'ok' ? (
-        <>
-          <p>
-            {report.transport === 'acp'
-              ? `ACP v${report.protocol_version}`
-              : 'Codex App Server'}
-            {' · '}
-            {report.version ?? 'Версия не сообщена'}
-            {report.tested_at
-              ? ` · ${new Date(report.tested_at).toLocaleString('ru-RU')}`
-              : ''}
-          </p>
-          {report.auth_methods?.length ? (
-            <p>Способы входа · {report.auth_methods.join(', ')}</p>
-          ) : null}
-          <ul>
-            {Object.entries(report.capabilities).map(([key, status]) => (
-              <li key={key}>
-                {featureNames[key] ?? key} · {statusNames[status] ?? status}
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : null}
-      {report ? (
-        <div className="probe-summary" aria-label="Возможности переноса">
-          <strong>Возможности переноса</strong>
-          {hasTransferSummary ? (
-            <>
-              <p className="muted" style={{ margin: '4px 0' }}>
-                Проверено:{' '}
-                {report.transfer_verified_at
-                  ? formatTransferTimestamp(report.transfer_verified_at)
-                  : 'Не проверено'}
-              </p>
-              <ul>
-                {transferKeys.map((key) => {
-                  const status = transferCapabilities[key]
-                  return (
-                    <li key={key}>
-                      {transferFeatureNames[key] ?? key} ·{' '}
-                      {statusNames[status] ?? status}
-                    </li>
-                  )
-                })}
-              </ul>
-              {report.transfer_notes && report.transfer_notes.length > 0 ? (
-                <ul className="muted">
-                  {report.transfer_notes.map((note, idx) => (
-                    <li key={idx}>{note}</li>
-                  ))}
-                </ul>
-              ) : null}
-            </>
-          ) : (
-            <p className="hint" style={{ margin: '4px 0 0' }}>
-              Не проверено. Нажмите «Проверить перенос», чтобы определить
-              поддерживаемые режимы переноса.
-            </p>
-          )}
-        </div>
-      ) : null}
+      <HarnessCapabilitiesView report={report} />
       {probe.error || transferProbe.error || saved.error ? (
         <p className="error" role="alert">
           {describeError(probe.error ?? transferProbe.error ?? saved.error)}

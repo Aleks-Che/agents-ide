@@ -50,6 +50,10 @@ from agents_ide.adapters.catalog import (
     compute_store_id,
     default_catalog_registry,
 )
+from agents_ide.adapters.catalog_antigravity import (
+    AntigravityAppCatalogAdapter,
+    AntigravityCliCatalogAdapter,
+)
 from agents_ide.domain.common import new_id, to_json, utc_now
 from agents_ide.domain.schemas import ApiOutput
 from agents_ide.domain.workspace import GitMetadata, detect_git, normalize_path
@@ -85,7 +89,7 @@ from agents_ide.services.transactions import begin_write
 
 logger = logging.getLogger(__name__)
 
-SourceFilter = Literal["all", "ide", "codex", "opencode"]
+SourceFilter = Literal["all", "ide", "codex", "opencode", "antigravity"]
 BindingStatus = Literal["active", "ide_only_until_first_message", "hidden"]
 
 _VALID_ROLES: frozenset[str] = frozenset({"user", "assistant", "system", "note"})
@@ -232,6 +236,7 @@ class NativeMessagePage(ApiOutput):
     provenance: dict[str, Any] | None = None
     saved_history_snapshot_id: str | None = None
     saved_history_messages: list[NativeMessageItem] | None = None
+    warnings: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class NativeTurnRecord(ApiOutput):
@@ -243,6 +248,7 @@ class NativeTurnRecord(ApiOutput):
     status: str
     assistant_text: str | None = None
     events: list[dict[str, Any]] = Field(default_factory=list)
+    pending_permissions: list[dict[str, Any]] = Field(default_factory=list)
     created_at: float
     updated_at: float
 
@@ -321,6 +327,8 @@ _DEFAULT_INITIAL_TURN_WAIT_SECONDS = 2.0
 _background_turns: dict[str, threading.Thread] = {}
 _background_turns_lock = threading.Lock()
 _background_stop_event = threading.Event()
+_active_turn_adapters: dict[tuple[str, str, str], AntigravityCliCatalogAdapter] = {}
+_active_turn_adapters_lock = threading.Lock()
 
 
 @runtime_checkable
@@ -388,6 +396,40 @@ def clear_native_turn_registry() -> None:
         has_live = any(t.is_alive() for t in _background_turns.values())
     if not has_live:
         _background_stop_event.clear()
+        with _active_turn_adapters_lock:
+            _active_turn_adapters.clear()
+
+
+def _profile_store_id(profile: HarnessProfileModel) -> str | None:
+    settings = _parse_json_dict(profile.settings_json) or {}
+    kind = profile.harness_kind.strip().lower()
+    if kind == "antigravity":
+        return compute_store_id("antigravity", settings=settings)
+    if kind == "codex":
+        codex_home = settings.get("codex_home")
+        return compute_store_id(
+            "codex",
+            home_dir=str(codex_home) if isinstance(codex_home, str) and codex_home else None,
+        )
+    if kind == "opencode":
+        server_url = settings.get("base_url") or settings.get("server_url")
+        return compute_store_id(
+            "opencode",
+            server_url=str(server_url) if isinstance(server_url, str) and server_url else None,
+        )
+    return None
+
+
+def _indexed_session_cwd(session: Session, store_id: str, session_id: str) -> str | None:
+    cwd = session.scalar(
+        select(HarnessSessionIndexModel.cwd).where(
+            HarnessSessionIndexModel.store_id == store_id,
+            HarnessSessionIndexModel.external_session_id == session_id,
+        )
+    )
+    if isinstance(cwd, str) and cwd.strip():
+        return _fallback_canonical(cwd)
+    return None
 
 
 def _fallback_canonical(path: str) -> str:
@@ -441,7 +483,7 @@ def _normalize_binding_status(value: str | None) -> BindingStatus:
 
 
 def _normalize_source_kind(value: str) -> SourceKind:
-    if value in {"ide", "codex", "opencode"}:
+    if value in {"ide", "codex", "opencode", "antigravity"}:
         return cast(SourceKind, value)
     return "ide"
 
@@ -977,12 +1019,28 @@ def _sync_profile_project_bindings(
         )
 
     if include_ide_only:
+        indexed_session_cwd_keys = {
+            _path_key(sess_cwd)
+            for sess_cwd in session.scalars(
+                select(HarnessSessionIndexModel.cwd).where(
+                    HarnessSessionIndexModel.store_id == store_id,
+                    HarnessSessionIndexModel.archived.is_(False),
+                    HarnessSessionIndexModel.cwd.is_not(None),
+                )
+            ).all()
+            if sess_cwd
+        }
         for row in existing_rows:
             if row.id in synced_binding_ids:
                 continue
             status = _normalize_binding_status(row.binding_status)
-            if status == "ide_only_until_first_message" or (include_hidden and status == "hidden"):
-                row_key = _path_key(row.canonical_path)
+            row_key = _path_key(row.canonical_path)
+            keep_unsynced = (
+                status == "ide_only_until_first_message"
+                or (include_hidden and status == "hidden")
+                or (status == "active" and row_key in indexed_session_cwd_keys)
+            )
+            if keep_unsynced:
                 row_inspection = inspections_by_key.get(row_key)
                 if row_inspection is None:
                     continue
@@ -1147,7 +1205,7 @@ def list_unified_projects(
     )
 
     include_ide = source_filter in {"all", "ide"} and profile_id is None
-    include_harnesses = source_filter in {"all", "codex", "opencode"}
+    include_harnesses = source_filter in {"all", "codex", "opencode", "antigravity"}
 
     # 1. Read local projects, active profiles, and existing bindings before releasing snapshot.
     local_projects, reservations = _load_inspection_context(session)
@@ -1191,6 +1249,16 @@ def list_unified_projects(
                 store_id = adapter.store_id()
                 source_kind = adapter.source_kind()
                 adapter_projects = _fetch_all_adapter_projects(adapter)
+                if isinstance(adapter, AntigravityAppCatalogAdapter):
+                    for diag in adapter.diagnostics:
+                        warnings.append(
+                            {
+                                "profile_id": snap.id,
+                                "profile_name": snap.name,
+                                "source_kind": source_kind,
+                                **diag,
+                            }
+                        )
             fetched_profiles.append((snap, source_kind, store_id, adapter_projects))
         except (CatalogError, AppError, OSError, ValueError, RuntimeError) as exc:
             warnings.append(
@@ -1537,14 +1605,13 @@ def _merge_hidden_until_first_turn_sessions(
     session_kind: SessionKind | None,
     already_present_ids: set[str],
 ) -> list[NativeSessionItem]:
-    """Surface pre-first-turn sessions (e.g. Codex context_handoff) indexed with provenance."""
+    """Surface pre-first-turn sessions marked hidden_until_first_turn in provenance or metadata."""
     rows = list(
         session.scalars(
             select(HarnessSessionIndexModel)
             .where(
                 HarnessSessionIndexModel.store_id == store_id,
                 HarnessSessionIndexModel.archived == archived,
-                HarnessSessionIndexModel.provenance_json.is_not(None),
             )
             .order_by(HarnessSessionIndexModel.created_at.desc())
         ).all()
@@ -1571,7 +1638,11 @@ def _merge_hidden_until_first_turn_sessions(
         if row.external_session_id in already_present_ids:
             continue
         prov = _parse_json_dict(row.provenance_json)
-        if not prov or prov.get("hidden_until_first_turn") is not True:
+        meta = _parse_json_dict(row.metadata_json)
+        is_hidden_until_first_turn = (
+            prov is not None and prov.get("hidden_until_first_turn") is True
+        ) or (meta is not None and meta.get("hidden_until_first_turn") is True)
+        if not is_hidden_until_first_turn:
             continue
         row_kind = _normalize_session_kind(row.session_kind)
         if session_kind is not None and row_kind != session_kind:
@@ -1722,7 +1793,7 @@ def list_unified_sessions(
         resolved_local_project_id = inspected.matched_local_project_id
 
     include_ide = source_filter in {"all", "ide"} and profile_id is None
-    include_harnesses = source_filter in {"all", "codex", "opencode"}
+    include_harnesses = source_filter in {"all", "codex", "opencode", "antigravity"}
 
     streams: list[_MergeStream] = []
 
@@ -1871,6 +1942,8 @@ def list_unified_sessions(
             )
             continue
         if profile_id is None and store_id in seen_profile_stores:
+            with contextlib.suppress(Exception):
+                adapter.close()
             continue
         seen_profile_stores.add(store_id)
         dedup_profiles.append((snap, adapter, store_id, source_kind))
@@ -2389,10 +2462,17 @@ def list_session_messages(
     """Fetch paginated messages for a native session with store scoping and saved history."""
     reg = registry or default_catalog_registry
     snap = _load_active_profile(session, profile_id)
-    adapter = reg.build_for_profile(snap.model)
+    expected_store_id = _profile_store_id(snap.model)
+    indexed_cwd = (
+        _indexed_session_cwd(session, expected_store_id, session_id)
+        if expected_store_id is not None
+        else None
+    )
+    adapter = reg.build_for_profile(snap.model, workspace_path=indexed_cwd)
     store_id = adapter.store_id()
     source_kind = adapter.source_kind()
 
+    msg_warnings: list[dict[str, Any]] = []
     with adapter:
         remote_session, provenance = _assert_session_in_profile_store(
             session, adapter, store_id, session_id
@@ -2405,6 +2485,10 @@ def list_session_messages(
                 page = adapter.list_messages(session_id, cursor=cursor, limit=limit)
             except CatalogNotFoundError:
                 page = CatalogPage(items=[], next_cursor=None, has_more=False)
+        if isinstance(adapter, AntigravityAppCatalogAdapter):
+            with contextlib.suppress(CatalogNotFoundError):
+                _, _, app_warnings = adapter.read_all_messages(session_id)
+                msg_warnings.extend(app_warnings)
 
     saved_snapshot_id: str | None = None
     saved_messages: list[NativeMessageItem] | None = None
@@ -2436,6 +2520,7 @@ def list_session_messages(
         provenance=provenance,
         saved_history_snapshot_id=saved_snapshot_id,
         saved_history_messages=saved_messages,
+        warnings=msg_warnings,
     )
 
 
@@ -2491,11 +2576,12 @@ def create_native_session(
         inspection.identity_dev,
         inspection.identity_ino,
     )
+    hidden_until_first_turn = bool((created.metadata or {}).get("hidden_until_first_turn"))
     if binding is not None:
         binding.harness_profile_id = snap.id
         if created.external_project_id and binding.external_project_id is None:
             binding.external_project_id = created.external_project_id
-        if binding.binding_status == "ide_only_until_first_message":
+        if not hidden_until_first_turn and binding.binding_status == "ide_only_until_first_message":
             binding.binding_status = "active"
             binding.version += 1
         if inspection.matched_local_project_id is not None:
@@ -2517,7 +2603,9 @@ def create_native_session(
             workspace_identity_dev=inspection.identity_dev,
             workspace_identity_ino=inspection.identity_ino,
             local_project_id=inspection.matched_local_project_id,
-            binding_status="active",
+            binding_status=(
+                "ide_only_until_first_message" if hidden_until_first_turn else "active"
+            ),
             hidden_at=None,
             hidden_by_transfer_id=None,
             metadata_json="{}",
@@ -2579,8 +2667,14 @@ def _update_session_index_after_turn(
         if prov is not None and "hidden_until_first_turn" in prov:
             prov.pop("hidden_until_first_turn", None)
             idx_row.provenance_json = to_json(prov)
+        meta = _parse_json_dict(idx_row.metadata_json)
+        if meta is not None and "hidden_until_first_turn" in meta:
+            meta.pop("hidden_until_first_turn", None)
+            idx_row.metadata_json = to_json(meta)
     elif remote_session is not None:
         session_cwd = remote_session.cwd
+        cleaned_meta = dict(remote_session.metadata or {})
+        cleaned_meta.pop("hidden_until_first_turn", None)
         updated_remote = CatalogSession(
             external_session_id=remote_session.external_session_id,
             external_project_id=remote_session.external_project_id,
@@ -2593,7 +2687,7 @@ def _update_session_index_after_turn(
             updated_at=finished_at,
             message_count=remote_session.message_count,
             version=remote_session.version,
-            metadata=remote_session.metadata,
+            metadata=cleaned_meta,
         )
         _upsert_session_index_rows(
             session,
@@ -2621,7 +2715,7 @@ def _update_session_index_after_turn(
     session.flush()
 
 
-def _drive_opencode_turn_in_background(
+def _drive_adapter_turn_in_background(
     *,
     turn_key: str,
     adapter: _BackgroundTurnAdapter,
@@ -2639,15 +2733,20 @@ def _drive_opencode_turn_in_background(
     initial_assistant_text: str | None,
     initial_events: list[dict[str, Any]],
 ) -> None:
-    """Keep a managed OpenCode adapter alive in the background until turn completion/failure."""
+    """Keep a managed background-turn adapter alive until turn completion/failure."""
     last_assistant_text = initial_assistant_text
     last_events = list(initial_events)
+
+    def _pending_perms() -> list[dict[str, Any]]:
+        if isinstance(adapter, AntigravityCliCatalogAdapter):
+            return adapter.pending_permissions(session_id)
+        return []
 
     def _bg_record_progress(progress: CatalogTurnResult) -> None:
         nonlocal last_assistant_text, last_events
         last_assistant_text = progress.assistant_text
         last_events = list(progress.events)
-        if progress.status == "running":
+        if progress.status in {"running", "waiting_permission"}:
             _turn_registry.put(
                 NativeTurnRecord(
                     turn_id=turn_id,
@@ -2655,16 +2754,17 @@ def _drive_opencode_turn_in_background(
                     store_id=store_id,
                     source_kind=source_kind,
                     session_id=session_id,
-                    status="running",
+                    status=progress.status,
                     assistant_text=progress.assistant_text,
                     events=list(progress.events),
+                    pending_permissions=_pending_perms(),
                     created_at=started_at,
                     updated_at=utc_now(),
                 )
             )
 
     try:
-        if isinstance(adapter, OpenCodeCatalogAdapter):
+        if isinstance(adapter, (OpenCodeCatalogAdapter, AntigravityCliCatalogAdapter)):
             final_result = adapter.wait_for_turn_completion(
                 session_id=session_id,
                 turn_id=turn_id,
@@ -2686,7 +2786,7 @@ def _drive_opencode_turn_in_background(
                 stop_event=_background_stop_event,
             )
 
-        if final_result.status not in {"completed", "failed"}:
+        if final_result.status not in {"completed", "failed", "permission_denied"}:
             reason = "interrupted" if _background_stop_event.is_set() else "turn_wait_timeout"
             final_result = CatalogTurnResult(
                 turn_id=turn_id,
@@ -2737,6 +2837,7 @@ def _drive_opencode_turn_in_background(
                 status=final_result.status,
                 assistant_text=final_result.assistant_text,
                 events=list(final_result.events),
+                pending_permissions=[],
                 created_at=started_at,
                 updated_at=finished_at,
             )
@@ -2770,6 +2871,7 @@ def _drive_opencode_turn_in_background(
                 status="failed",
                 assistant_text=last_assistant_text,
                 events=[*last_events, err_event],
+                pending_permissions=[],
                 created_at=started_at,
                 updated_at=utc_now(),
             )
@@ -2784,12 +2886,18 @@ def _drive_opencode_turn_in_background(
             type(exc).__name__,
         )
     finally:
+        with _active_turn_adapters_lock:
+            if _active_turn_adapters.get((profile_id, session_id, turn_id)) is adapter:
+                _active_turn_adapters.pop((profile_id, session_id, turn_id), None)
         with contextlib.suppress(Exception):
             adapter.close()
         current = threading.current_thread()
         with _background_turns_lock:
             if _background_turns.get(turn_key) is current:
                 _background_turns.pop(turn_key, None)
+
+
+_drive_opencode_turn_in_background = _drive_adapter_turn_in_background
 
 
 def send_native_turn(
@@ -2809,15 +2917,29 @@ def send_native_turn(
 
     reg = registry or default_catalog_registry
     snap = _load_active_profile(session, profile_id)
-    adapter = reg.build_for_profile(snap.model)
+    expected_store_id = _profile_store_id(snap.model)
+    indexed_cwd = (
+        _indexed_session_cwd(session, expected_store_id, session_id)
+        if expected_store_id is not None
+        else None
+    )
+    adapter = reg.build_for_profile(snap.model, workspace_path=indexed_cwd)
+    if isinstance(adapter, AntigravityCliCatalogAdapter):
+        adapter.set_interactive_permissions(True)
     store_id = adapter.store_id()
     source_kind = adapter.source_kind()
 
     started_at = utc_now()
     provisional_turn_id = new_id()
     active_turn_id = provisional_turn_id
+    registered_adapter_key: tuple[str, str, str] | None = None
     last_assistant_text: str | None = None
     last_events: list[dict[str, Any]] = []
+
+    def _pending_perms() -> list[dict[str, Any]]:
+        if isinstance(adapter, AntigravityCliCatalogAdapter):
+            return adapter.pending_permissions(session_id)
+        return []
 
     def _record_progress(progress: CatalogTurnResult) -> None:
         nonlocal active_turn_id, last_assistant_text, last_events
@@ -2836,6 +2958,7 @@ def send_native_turn(
                 status=progress.status,
                 assistant_text=progress.assistant_text,
                 events=list(progress.events),
+                pending_permissions=_pending_perms(),
                 created_at=started_at,
                 updated_at=utc_now(),
             )
@@ -2854,6 +2977,7 @@ def send_native_turn(
                 status="running",
                 assistant_text=None,
                 events=[{"type": "turn.started", "turn_id": provisional_turn_id}],
+                pending_permissions=[],
                 created_at=started_at,
                 updated_at=started_at,
             )
@@ -2867,6 +2991,10 @@ def send_native_turn(
                 if turn_id != provisional_turn_id:
                     _turn_registry.delete(snap.id, session_id, provisional_turn_id)
                 active_turn_id = turn_id
+                if isinstance(adapter, AntigravityCliCatalogAdapter):
+                    registered_adapter_key = (snap.id, session_id, turn_id)
+                    with _active_turn_adapters_lock:
+                        _active_turn_adapters[registered_adapter_key] = adapter
                 if immediate is not None:
                     turn_result = immediate
                 else:
@@ -2884,6 +3012,7 @@ def send_native_turn(
                             status="running",
                             assistant_text=None,
                             events=list(initial_events),
+                            pending_permissions=_pending_perms(),
                             created_at=started_at,
                             updated_at=utc_now(),
                         )
@@ -2912,16 +3041,17 @@ def send_native_turn(
                             events=list(initial_events),
                         )
 
-                    if turn_result.status == "running":
+                    if turn_result.status in {"running", "waiting_permission"}:
                         running_record = NativeTurnRecord(
                             turn_id=turn_id,
                             profile_id=snap.id,
                             store_id=store_id,
                             source_kind=source_kind,
                             session_id=session_id,
-                            status="running",
+                            status=turn_result.status,
                             assistant_text=turn_result.assistant_text,
                             events=list(turn_result.events),
+                            pending_permissions=_pending_perms(),
                             created_at=started_at,
                             updated_at=utc_now(),
                         )
@@ -2929,7 +3059,7 @@ def send_native_turn(
                         turn_key = f"{snap.id}:{session_id}:{turn_id}"
                         bg_factory = _session_factory_for(session)
                         bg_thread = threading.Thread(
-                            target=_drive_opencode_turn_in_background,
+                            target=_drive_adapter_turn_in_background,
                             kwargs={
                                 "turn_key": turn_key,
                                 "adapter": adapter,
@@ -2962,11 +3092,13 @@ def send_native_turn(
                         handoff_to_background = True
                         logger.debug(
                             "native_chats.send_native_turn_background_handoff "
-                            "profile_id=%s store_id=%s session_id=%s turn_id=%s prompt_bytes=%d",
+                            "profile_id=%s store_id=%s session_id=%s turn_id=%s "
+                            "status=%s prompt_bytes=%d",
                             snap.id,
                             store_id,
                             session_id,
                             turn_id,
+                            turn_result.status,
                             len(text.encode("utf-8")),
                         )
                         return running_record
@@ -3009,6 +3141,7 @@ def send_native_turn(
                             "error_type": type(exc).__name__,
                         },
                     ],
+                    pending_permissions=[],
                     created_at=started_at,
                     updated_at=utc_now(),
                 )
@@ -3016,6 +3149,10 @@ def send_native_turn(
             raise
     finally:
         if not handoff_to_background:
+            if registered_adapter_key is not None:
+                with _active_turn_adapters_lock:
+                    if _active_turn_adapters.get(registered_adapter_key) is adapter:
+                        _active_turn_adapters.pop(registered_adapter_key, None)
             with contextlib.suppress(Exception):
                 adapter.close()
 
@@ -3031,6 +3168,7 @@ def send_native_turn(
         status=turn_result.status,
         assistant_text=turn_result.assistant_text,
         events=list(turn_result.events),
+        pending_permissions=[],
         created_at=started_at,
         updated_at=finished_at,
     )
@@ -3058,6 +3196,87 @@ def send_native_turn(
     return record
 
 
+def resolve_native_turn_permission(
+    profile_id: str,
+    session_id: str,
+    turn_id: str,
+    request_id: str,
+    *,
+    decision: str | None = None,
+    option_id: str | None = None,
+) -> NativeTurnRecord:
+    """Resolve a pending tool permission request on an active native turn."""
+    key = (profile_id, session_id, turn_id)
+    with _active_turn_adapters_lock:
+        adapter = _active_turn_adapters.get(key)
+    if adapter is None:
+        raise CatalogNotFoundError(
+            "active_turn_not_found",
+            "Активный ход для подтверждения разрешения не найден.",
+            details={"profile_id": profile_id, "session_id": session_id, "turn_id": turn_id},
+        )
+    resolved = adapter.resolve_permission(
+        session_id,
+        request_id,
+        decision=decision,
+        option_id=option_id,
+    )
+    if not resolved:
+        raise CatalogNotFoundError(
+            "permission_request_not_found",
+            "Запрос разрешения не найден или уже обработан.",
+            details={
+                "profile_id": profile_id,
+                "session_id": session_id,
+                "turn_id": turn_id,
+                "request_id": request_id,
+            },
+        )
+    record = _turn_registry.get(profile_id, session_id, turn_id)
+    if record is None:
+        raise CatalogNotFoundError(
+            "turn_not_found",
+            "Native turn not found for this profile and session",
+            details={"profile_id": profile_id, "session_id": session_id, "turn_id": turn_id},
+        )
+    remaining_pending = adapter.pending_permissions(session_id)
+    updated = record.model_copy(
+        update={
+            "pending_permissions": remaining_pending,
+            "status": (
+                "running"
+                if record.status == "waiting_permission" and not remaining_pending
+                else record.status
+            ),
+            "updated_at": utc_now(),
+        }
+    )
+    _turn_registry.put(updated)
+    return updated
+
+
+def _refresh_turn_live_permissions(record: NativeTurnRecord) -> NativeTurnRecord:
+    """Refresh live pending tool permissions and status from any active adapter."""
+    if record.status not in {"running", "waiting_permission", "accepted"}:
+        return record
+    with _active_turn_adapters_lock:
+        active_adapter = _active_turn_adapters.get(
+            (record.profile_id, record.session_id, record.turn_id)
+        )
+    if active_adapter is None:
+        return record
+    live_pending = active_adapter.pending_permissions(record.session_id)
+    next_status = "waiting_permission" if live_pending else record.status
+    if live_pending != record.pending_permissions or next_status != record.status:
+        return record.model_copy(
+            update={
+                "pending_permissions": live_pending,
+                "status": next_status,
+            }
+        )
+    return record
+
+
 def get_native_turn(
     profile_id: str,
     session_id: str,
@@ -3071,12 +3290,17 @@ def get_native_turn(
             "Native turn not found for this profile and session",
             details={"profile_id": profile_id, "session_id": session_id, "turn_id": turn_id},
         )
-    return record
+    return _refresh_turn_live_permissions(record)
 
 
 def list_native_turns(profile_id: str, session_id: str) -> list[NativeTurnRecord]:
-    """Return all recorded turns in memory for a (profile_id, session_id) pair."""
-    return _turn_registry.list_for_session(profile_id, session_id)
+    """Return recorded turns in memory for a (profile_id, session_id) pair, most-recent-first."""
+    records = [
+        _refresh_turn_live_permissions(record)
+        for record in _turn_registry.list_for_session(profile_id, session_id)
+    ]
+    records.sort(key=lambda r: (r.updated_at, r.created_at), reverse=True)
+    return records
 
 
 __all__ = [
@@ -3106,6 +3330,7 @@ __all__ = [
     "list_session_messages",
     "list_unified_projects",
     "list_unified_sessions",
+    "resolve_native_turn_permission",
     "send_native_turn",
     "stop_background_turns",
     "wait_for_background_turns",

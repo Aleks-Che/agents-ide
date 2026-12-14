@@ -346,6 +346,13 @@ test('source switcher deduplicates folders in Все mode, shows badges, multi-s
   await page.route(
     `**/api/harness_profiles/${CODEX_PROFILE.id}/sessions/cx-sess-1/turns`,
     async (route) => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([]),
+        })
+      }
       const body = route.request().postDataJSON() as { text: string }
       codexMessages.push(
         {

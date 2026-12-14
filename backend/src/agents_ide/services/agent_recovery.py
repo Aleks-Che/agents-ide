@@ -211,7 +211,7 @@ def prepare_agent_recovery(session: Session, run: Run, command: RunCommand) -> d
         runtime["next_candidate_index"] = options["next_member_index"]
         if (
             native_row is not None
-            and native_row.harness_kind == "opencode"
+            and native_row.harness_kind in {"opencode", "antigravity"}
             and native_row.external_session_id == native.get("session_id")
         ):
             context["native_session"] = {

@@ -604,16 +604,9 @@ def _candidates(
                 "ttl_seconds": resource.catalog_ttl_seconds,
                 "availability": "unverified",
             }
-            if resource.harness_kind in {"opencode", "codex"}:
-                from agents_ide.engine import codex_runtime, opencode_runtime
-
-                validate_settings = (
-                    codex_runtime.validate_settings
-                    if resource.harness_kind == "codex"
-                    else opencode_runtime.validate_settings
-                )
-
+            if resource.harness_kind in {"opencode", "codex", "antigravity"}:
                 from agents_ide.domain.harness_settings import effective_settings
+                from agents_ide.engine import antigravity_runtime, codex_runtime, opencode_runtime
 
                 settings = effective_settings(
                     resource.harness_kind, json.loads(resource.settings_json), config
@@ -622,7 +615,12 @@ def _candidates(
                 row["capabilities"]["auto_approve"] = settings.get("auto_approve", False)
                 if candidate["enabled"] and report.preview.get("execution_mode") == "real":
                     try:
-                        validate_settings(settings)
+                        if resource.harness_kind == "codex":
+                            codex_runtime.validate_settings(settings, execution=True)
+                        elif resource.harness_kind == "opencode":
+                            opencode_runtime.validate_settings(settings, execution=True)
+                        elif resource.harness_kind == "antigravity":
+                            antigravity_runtime.validate_settings(settings, execution=True)
                         from agents_ide.adapters.model_catalog import parameters_for
                         from agents_ide.services.harness import (
                             current_model_metadata,

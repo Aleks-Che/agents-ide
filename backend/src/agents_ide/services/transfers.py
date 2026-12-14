@@ -19,11 +19,15 @@ import hashlib
 import json
 import logging
 import os
+import secrets
+import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, cast
 
 import httpx
+import psutil
 from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -39,10 +43,13 @@ from agents_ide.adapters.catalog import (
     CatalogNotFoundError,
     CatalogSession,
     CatalogTransportError,
+    CatalogTurnResult,
     CatalogVerificationResult,
     HarnessCatalogAdapter,
+    OpenCodeCatalogAdapter,
     default_catalog_registry,
 )
+from agents_ide.adapters.catalog_antigravity import AntigravityCliCatalogAdapter
 from agents_ide.adapters.llm_http import HttpLLMAdapter
 from agents_ide.config import Settings
 from agents_ide.domain.common import content_hash, new_id, to_json, utc_now
@@ -67,6 +74,7 @@ from agents_ide.domain.workspace import (
     scopes_overlap,
     workspace_scope,
 )
+from agents_ide.engine.ownership import owner_may_be_alive
 from agents_ide.errors import AppError
 from agents_ide.persistence.models import (
     HarnessProfile,
@@ -87,9 +95,81 @@ from agents_ide.services.harness_capabilities import (
     IDE_TRANSFER_CAPABILITIES,
     transfer_matrix_for,
 )
+from agents_ide.services.native_chats import _BackgroundTurnAdapter
 from agents_ide.services.transactions import begin_write
 
 logger = logging.getLogger(__name__)
+
+_DRAFT_INITIAL_WAIT_SECONDS = 5.0
+_DRAFT_BACKGROUND_MAX_WAIT_SECONDS: float | None = None
+_DRAFT_LEASE_SECONDS = 60.0
+_DRAFT_LEASE_HEARTBEAT_SECONDS = 15.0
+_PROCESS_BOOT_TOKEN = secrets.token_hex(6)
+_background_draft_lock = threading.Lock()
+_background_draft_turns: dict[str, tuple[threading.Thread, threading.Event]] = {}
+
+
+def _api_draft_lease_owner() -> str:
+    return f"api-draft:{os.getpid()}:{_PROCESS_BOOT_TOKEN}"[:64]
+
+
+def _draft_lease_owner(token: str) -> str:
+    return f"api-draft:{token}"[:64]
+
+
+def _is_other_active_lease(job: TransferJob, expected_owner: str, now: float) -> bool:
+    if job.lease_owner is None or job.lease_owner == expected_owner:
+        return False
+    if job.lease_expires_at is not None and job.lease_expires_at > now:
+        return True
+    return owner_may_be_alive(job.owner_pid, job.owner_create_time)
+
+
+def _set_draft_lease(job: TransferJob, owner: str, now: float) -> None:
+    if job.lease_owner != owner:
+        job.generation += 1
+    job.lease_owner = owner
+    job.lease_expires_at = max(job.lease_expires_at or 0.0, now + _DRAFT_LEASE_SECONDS)
+    job.owner_pid = os.getpid()
+    job.owner_create_time = psutil.Process().create_time()
+
+
+def _clear_draft_lease(job: TransferJob, *, expected_owner: str | None = None) -> bool:
+    if expected_owner is not None and job.lease_owner != expected_owner:
+        return False
+    job.lease_owner = None
+    job.lease_expires_at = None
+    job.owner_pid = None
+    job.owner_create_time = None
+    return True
+
+
+def _release_draft_lease_if_idle(
+    session: Session,
+    job: TransferJob,
+    *,
+    expected_owner: str | None = None,
+    now: float | None = None,
+) -> bool:
+    """Clear the job's draft lease only when no items remain in sending_draft.
+
+    If another item of the job is still actively sending_draft, keep the job in
+    state='running' and refresh lease_expires_at while preserving lease_owner,
+    owner_pid, and owner_create_time. Returns True iff the lease was cleared.
+    """
+    if expected_owner is not None and job.lease_owner != expected_owner:
+        return False
+    session.flush()
+    all_items = list(
+        session.scalars(select(TransferItem).where(TransferItem.job_id == job.id)).all()
+    )
+    if any(it.state == "sending_draft" for it in all_items):
+        current_now = utc_now() if now is None else now
+        job.state = "running"
+        job.lease_expires_at = max(job.lease_expires_at or 0.0, current_now + _DRAFT_LEASE_SECONDS)
+        return False
+    return _clear_draft_lease(job, expected_owner=expected_owner)
+
 
 TransferOperation = Literal[
     "copy_chat",
@@ -246,6 +326,8 @@ class TransferPreviewResponse(ApiOutput):
     recommended_mode: TransferMode | None = None
     selected_mode: TransferMode | None = None
     mode_warnings: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    limited_export: bool = False
     blocked: bool
     block_reasons: list[str] = Field(default_factory=list)
     same_store: bool = False
@@ -452,6 +534,71 @@ def _close_quietly(adapter: HarnessCatalogAdapter | None) -> None:
             adapter.close()
 
 
+def _has_live_background_draft_turn(item_id: str) -> bool:
+    with _background_draft_lock:
+        entry = _background_draft_turns.get(item_id)
+        return entry is not None and entry[0].is_alive()
+
+
+def _signal_background_draft_turns_for_items(item_ids: Sequence[str]) -> bool:
+    """Signal active background draft turns for the given items to cancel.
+
+    Returns True if at least one live background thread was signalled.
+    """
+    signalled = False
+    with _background_draft_lock:
+        for iid in item_ids:
+            entry = _background_draft_turns.get(iid)
+            if entry is not None and entry[0].is_alive():
+                entry[1].set()
+                signalled = True
+    return signalled
+
+
+def wait_for_background_draft_turns(timeout: float = 10.0) -> bool:
+    """Wait up to ``timeout`` seconds for active background draft turn threads to finish."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        with _background_draft_lock:
+            threads = [t for (t, _) in _background_draft_turns.values() if t.is_alive()]
+        if not threads:
+            return True
+        for thread in threads:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            thread.join(timeout=remaining)
+        if time.monotonic() >= deadline:
+            with _background_draft_lock:
+                return not any(t.is_alive() for (t, _) in _background_draft_turns.values())
+
+
+def stop_background_draft_turns(timeout: float = 5.0) -> bool:
+    """Signal all background draft turns to stop and wait for exit."""
+    with _background_draft_lock:
+        for _, stop_ev in _background_draft_turns.values():
+            stop_ev.set()
+    return wait_for_background_draft_turns(timeout=timeout)
+
+
+def _indexed_session_cwd_for_transfer(
+    session: Session,
+    store_id: str | None,
+    session_id: str | None,
+) -> str | None:
+    if not session_id:
+        return None
+    stmt = select(HarnessSessionIndex.cwd).where(
+        HarnessSessionIndex.external_session_id == session_id
+    )
+    if store_id:
+        stmt = stmt.where(HarnessSessionIndex.store_id == store_id)
+    cwd = session.scalar(stmt.limit(1))
+    if isinstance(cwd, str) and cwd.strip():
+        return cwd.strip()
+    return None
+
+
 def _catalog_message_to_transcript(msg: CatalogMessage) -> TranscriptMessage:
     return TranscriptMessage(
         ordinal=msg.ordinal,
@@ -576,14 +723,15 @@ def read_transcript_from_adapter(
         )
 
     for entry in raw_excluded:
-        kind = str(entry.get("kind") or "excluded_data")
+        code = str(entry.get("code") or "")
+        kind = str(entry.get("kind") or entry.get("type") or code or "excluded_data")
         count = int(entry.get("count") or 1)
         desc = str(entry.get("description") or entry.get("message") or kind)
         severity = entry.get("severity")
-        if severity == "blocking":
+        if severity == "blocking" or code in {"limited_export", "schema_version_mismatch"}:
             losses.append(
                 TranscriptLoss(
-                    code=str(entry.get("code") or f"blocking_{kind}"),
+                    code=code or f"blocking_{kind}",
                     severity="blocking",
                     message=desc,
                     count=count,
@@ -920,6 +1068,8 @@ def verify_target_copy_live(
 
 def compute_job_state(job: TransferJob, items: Sequence[TransferItem]) -> str:
     """Derive deterministic aggregate TransferJob state from its items."""
+    if any(i.state == "sending_draft" for i in items):
+        return "running"
     if any(i.state == "needs_reconciliation" for i in items):
         return "needs_reconciliation"
     if job.cancel_requested:
@@ -928,7 +1078,7 @@ def compute_job_state(job: TransferJob, items: Sequence[TransferItem]) -> str:
     succeeded_count = sum(1 for i in items if i.state in {"verified", "draft_ready", "skipped"})
     if failed_count > 0:
         return "partial_failure" if succeeded_count > 0 else "failed"
-    if any(i.state in {"pending", "writing", "sending_draft"} for i in items):
+    if any(i.state in {"pending", "writing"} for i in items):
         return "queued"
     if items and any(i.state == "draft_ready" for i in items):
         return "draft_ready"
@@ -1306,6 +1456,13 @@ def preview_transfer(
         source_cwd=request.source_cwd,
         source_project_id=request.source_project_id,
     )
+    resolved_source_cwd = request.source_cwd
+    if not resolved_source_cwd and request.session_ids:
+        for req_sid in request.session_ids:
+            found_cwd = _indexed_session_cwd_for_transfer(session, None, req_sid)
+            if found_cwd:
+                resolved_source_cwd = found_cwd
+                break
 
     # Detach/snapshot profiles & release SQLite transaction before external adapter I/O.
     if source_profile is not None:
@@ -1325,7 +1482,7 @@ def preview_transfer(
             profile=source_profile,
             session_factory=factory,
             data_dir=resolved_data_dir,
-            workspace_path=request.source_cwd,
+            workspace_path=resolved_source_cwd,
         )
         target_adapter = open_catalog_adapter(
             reg,
@@ -1333,7 +1490,7 @@ def preview_transfer(
             profile=target_profile,
             session_factory=factory,
             data_dir=resolved_data_dir,
-            workspace_path=request.target_workspace_path or request.source_cwd,
+            workspace_path=request.target_workspace_path or resolved_source_cwd,
         )
 
         source_store_id = source_adapter.store_id()
@@ -1722,6 +1879,8 @@ def preview_transfer(
         preview_target_bindings: dict[str, dict[str, Any]] = {}
         proven_previous_copies: dict[str, dict[str, str]] = {}
         archive_block_reasons: list[str] = []
+        preview_warnings: list[str] = []
+        limited_export = False
         selected_session_id_set = set(selected_session_ids)
 
         if not matrix["archive_and_restore"]["allowed"]:
@@ -1861,6 +2020,25 @@ def preview_transfer(
                 if effective_is_context:
                     item_losses = ctx_losses
 
+            # Propagate limited_export / schema_version_mismatch warnings into preview.warnings
+            for loss in item_losses:
+                if loss.code == "limited_export":
+                    limited_export = True
+                    warn_text = f"limited_export: {loss.message}"
+                    if warn_text not in preview_warnings:
+                        preview_warnings.append(warn_text)
+                    if warn_text not in mode_warnings:
+                        mode_warnings.append(warn_text)
+                    lim_reason = f"limited_export:{sid}"
+                    if lim_reason not in archive_block_reasons:
+                        archive_block_reasons.append(lim_reason)
+                elif loss.code == "schema_version_mismatch":
+                    warn_text = f"schema_version_mismatch: {loss.message}"
+                    if warn_text not in preview_warnings:
+                        preview_warnings.append(warn_text)
+                    if warn_text not in mode_warnings:
+                        mode_warnings.append(warn_text)
+
             # Check archive blockers for this item and every dependent child branch
             if any(loss.severity == "blocking" for loss in item_losses):
                 archive_block_reasons.append(f"blocking_loss:{sid}")
@@ -1967,6 +2145,7 @@ def preview_transfer(
             "ambiguous_session_ids": ambiguous_session_ids,
             "empty_binding_only": empty_binding_only,
             "archive_eligible": archive_eligible,
+            "limited_export": limited_export,
             "items": [
                 {
                     "source_session_id": it.source_session_id,
@@ -2002,6 +2181,8 @@ def preview_transfer(
             recommended_mode=recommended_mode,
             selected_mode=selected_mode,
             mode_warnings=mode_warnings,
+            warnings=preview_warnings,
+            limited_export=limited_export,
             blocked=blocked,
             block_reasons=block_reasons,
             same_store=same_store,
@@ -2195,6 +2376,19 @@ def create_transfer(
     if operation.startswith("move_"):
         src_kind = cast(SourceKind, preview_data["source_kind"])
         src_profile_id = preview_data.get("source_profile_id")
+        dst_kind = cast(SourceKind, preview_data["target_kind"])
+        dst_profile_id = preview_data.get("target_profile_id")
+        if preview_data.get("limited_export"):
+            archive_reasons = list(preview_data.get("archive_block_reasons", []))
+            if "limited_export" not in archive_reasons:
+                archive_reasons.append("limited_export")
+            raise AppError(
+                "move_not_eligible",
+                "Перенос с архивированием недоступен при ограниченном экспорте истории "
+                "(limited_export).",
+                422,
+                {"archive_block_reasons": archive_reasons},
+            )
         if src_kind != "ide":
             live_src_caps = capabilities_for(session, src_kind, src_profile_id)
             if live_src_caps.get("concurrent_write_guard") != "verified":
@@ -2205,6 +2399,19 @@ def create_transfer(
                     "move_not_eligible",
                     "Перенос с архивированием недоступен: источник не поддерживает "
                     "защиту от конкурирующей записи; используйте копирование.",
+                    422,
+                    {"archive_block_reasons": archive_reasons},
+                )
+        if dst_kind != "ide":
+            live_dst_caps = capabilities_for(session, dst_kind, dst_profile_id)
+            if live_dst_caps.get("import_with_roles") != "verified":
+                archive_reasons = list(preview_data.get("archive_block_reasons", []))
+                if "target_import_with_roles_not_verified" not in archive_reasons:
+                    archive_reasons.append("target_import_with_roles_not_verified")
+                raise AppError(
+                    "move_not_eligible",
+                    "Перенос с архивированием недоступен: назначение не поддерживает "
+                    "подтверждённый полный импорт (full_import).",
                     422,
                     {"archive_block_reasons": archive_reasons},
                 )
@@ -2544,13 +2751,22 @@ def _action_cancel(
         raise AppError("invalid_state", f"Нельзя отменить задание в состоянии '{job.state}'.", 409)
     items = list(session.scalars(select(TransferItem).where(TransferItem.job_id == job.id)).all())
     job.cancel_requested = True
+    sending_draft_ids: list[str] = []
     for item in items:
         if item.state == "pending":
             item.state = "cancelled"
             item.updated_at = now
             item.version += 1
-    has_active_write = any(item.state == "writing" for item in items)
+        elif item.state == "sending_draft":
+            sending_draft_ids.append(item.id)
+    has_live_bg_draft = _signal_background_draft_turns_for_items(sending_draft_ids)
+    has_active_write = any(item.state == "writing" for item in items) or has_live_bg_draft
     if not has_active_write and (job.lease_owner is None or job.state != "running"):
+        for item in items:
+            if item.state == "sending_draft":
+                item.state = "cancelled"
+                item.updated_at = now
+                item.version += 1
         job.state = "cancelled"
         job.finished_at = now
     job.state_version += 1
@@ -2620,11 +2836,22 @@ def _action_reconcile(
             .order_by(TransferItem.ordinal.asc())
         ).all()
     )
-    target_items = [
-        item
-        for item in items
-        if item.state == "needs_reconciliation" and (item_id is None or item.id == item_id)
-    ]
+    target_items: list[TransferItem] = []
+    for item in items:
+        if item_id is not None and item.id != item_id:
+            continue
+        if item.state == "needs_reconciliation":
+            target_items.append(item)
+        elif item.state == "sending_draft":
+            if _has_live_background_draft_turn(item.id):
+                raise AppError(
+                    "draft_turn_in_progress",
+                    "Отправка черновика ещё выполняется в фоне; дождитесь завершения или "
+                    "отмените задание.",
+                    409,
+                    {"item_id": item.id},
+                )
+            target_items.append(item)
     if not target_items:
         raise AppError("nothing_to_reconcile", "Нет строк, требующих сверки с получателем.", 409)
 
@@ -2689,6 +2916,9 @@ def _action_reconcile(
     source_kind = job.source_kind
     source_store_id = job.source_store_id
 
+    reconcile_workspace_path = (
+        next((plan[2] for plan in item_plans if plan[2]), None) or target_workspace_path
+    )
     if target_profile is not None:
         session.expunge(target_profile)
     # Release SQLite tx before external calls!
@@ -2703,7 +2933,7 @@ def _action_reconcile(
             profile=target_profile,
             session_factory=factory,
             data_dir=data_dir,
-            workspace_path=target_workspace_path,
+            workspace_path=reconcile_workspace_path,
         )
         for (
             tid,
@@ -2849,7 +3079,19 @@ def _action_reconcile(
                 continue
 
             if found is None:
-                reconcile_outcomes.append((tid, "not_found_safe_retry", {}))
+                if target_kind == "antigravity":
+                    reconcile_outcomes.append(
+                        (
+                            tid,
+                            "still_uncertain",
+                            {
+                                "error_code": "antigravity_marker_unsupported",
+                                "reconcile_reason": "creation_marker_absent",
+                            },
+                        )
+                    )
+                else:
+                    reconcile_outcomes.append((tid, "not_found_safe_retry", {}))
                 continue
 
             try:
@@ -3086,6 +3328,493 @@ def _action_reconcile(
     return _job_to_detail(session, job, data_dir=data_dir)
 
 
+def _apply_draft_turn_outcome(
+    session: Session,
+    *,
+    final_job: TransferJob,
+    db_item: TransferItem,
+    turn_res: CatalogTurnResult,
+    target_kind: SourceKind,
+    target_store_id: str,
+    target_session_id: str,
+    target_cwd: str | None,
+    target_title: str,
+    source_kind: str,
+    source_store_id: str,
+    source_session_id: str,
+    source_fingerprint: str,
+    snapshot_id: str | None,
+    draft_send_attempt_id: str,
+    draft_text_sha256: str,
+    text_sha: str,
+    text_len: int,
+    sent_at: float,
+    done_now: float,
+) -> None:
+    """Apply the outcome of a draft turn to TransferItem and TransferJob inside begin_write."""
+    normalized_status = (turn_res.status or "").strip().lower()
+    is_completed = normalized_status == "completed" or (
+        target_kind == "ide" and normalized_status == "recorded"
+    )
+    is_in_progress = normalized_status in {"running", "accepted", "queued", "in_progress"}
+    is_permission_denied = normalized_status == "permission_denied"
+    is_interrupted = any(
+        isinstance(ev, dict)
+        and ev.get("type") == "turn.failed"
+        and ev.get("reason") == "interrupted"
+        for ev in (turn_res.events or ())
+    )
+    is_ambiguous_transport = (
+        not is_completed
+        and not is_in_progress
+        and not is_permission_denied
+        and not is_interrupted
+        and any(
+            isinstance(ev, dict)
+            and ev.get("type") == "turn.failed"
+            and (
+                ev.get("reason") == "turn_wait_timeout"
+                or (
+                    ev.get("error_code") is None
+                    and ev.get("error_type")
+                    in {
+                        "AcpError",
+                        "AcpTransportError",
+                        "AcpClosedError",
+                        "AcpTimeoutError",
+                        "TimeoutError",
+                        "ConnectionError",
+                        "BrokenPipeError",
+                        "EOFError",
+                        "OSError",
+                    }
+                )
+            )
+            for ev in (turn_res.events or ())
+        )
+    )
+
+    post_ver: dict[str, Any] = {}
+    with contextlib.suppress(ValueError, TypeError):
+        parsed_post = json.loads(db_item.verification_json or "{}")
+        if isinstance(parsed_post, dict):
+            post_ver = parsed_post
+
+    if is_completed:
+        post_ver.update(
+            {
+                "reconcile_phase": "draft_send",
+                "draft_send_attempt_id": draft_send_attempt_id,
+                "draft_text_sha256": draft_text_sha256,
+                "draft_sent_at": sent_at,
+                "draft_sent": True,
+                "turn_id": turn_res.turn_id,
+                "draft_turn_id": turn_res.turn_id,
+                "status": turn_res.status,
+                "sent_at": done_now,
+                "draft_sha256": text_sha,
+                "draft_chars": text_len,
+            }
+        )
+        db_item.state = "verified"
+        db_item.verification_state = "passed"
+        db_item.verification_json = to_json(post_ver)
+        db_item.error_code = None
+        db_item.error_message = None
+        db_item.updated_at = done_now
+        db_item.version += 1
+
+        upsert_session_index_provenance(
+            session,
+            store_id=target_store_id,
+            harness_kind=target_kind,
+            external_session_id=target_session_id,
+            external_project_id=final_job.target_project_id,
+            cwd=target_cwd,
+            title=target_title,
+            message_count=1,
+            provenance={
+                "transfer_job_id": final_job.id,
+                "source_kind": source_kind,
+                "source_store_id": source_store_id,
+                "source_session_id": source_session_id,
+                "source_fingerprint": source_fingerprint,
+                "saved_snapshot_id": snapshot_id,
+                "mode": "first_message_draft",
+                "hidden_until_first_turn": False,
+                "draft_sent_turn_id": turn_res.turn_id,
+            },
+            now=done_now,
+        )
+
+        all_items = list(
+            session.scalars(select(TransferItem).where(TransferItem.job_id == final_job.id)).all()
+        )
+        final_job.state = compute_job_state(final_job, all_items)
+        if final_job.state in {"completed", "failed", "partial_failure", "cancelled"}:
+            final_job.finished_at = done_now
+        if not any(it.state in {"failed", "needs_reconciliation"} for it in all_items):
+            final_job.error_code = None
+            final_job.error_message = None
+    elif is_interrupted and final_job.cancel_requested:
+        post_ver.update(
+            {
+                "reconcile_phase": "draft_send",
+                "draft_send_attempt_id": draft_send_attempt_id,
+                "draft_text_sha256": draft_text_sha256,
+                "draft_sent_at": sent_at,
+                "draft_turn_id": turn_res.turn_id,
+                "turn_id": turn_res.turn_id,
+                "status": "cancelled",
+            }
+        )
+        db_item.state = "cancelled"
+        db_item.verification_state = "failed"
+        db_item.verification_json = to_json(post_ver)
+        db_item.error_code = "draft_turn_cancelled"
+        db_item.error_message = "Отправка черновика отменена пользователем."
+        db_item.updated_at = done_now
+        db_item.version += 1
+
+        all_items = list(
+            session.scalars(select(TransferItem).where(TransferItem.job_id == final_job.id)).all()
+        )
+        final_job.state = compute_job_state(final_job, all_items)
+        if final_job.state in {"completed", "failed", "partial_failure", "cancelled"}:
+            final_job.finished_at = done_now
+        final_job.error_code = db_item.error_code
+        final_job.error_message = db_item.error_message
+    elif is_in_progress or is_ambiguous_transport:
+        post_ver.update(
+            {
+                "reconcile_phase": "draft_send",
+                "draft_send_attempt_id": draft_send_attempt_id,
+                "draft_text_sha256": draft_text_sha256,
+                "draft_sent_at": sent_at,
+                "draft_turn_id": turn_res.turn_id,
+                "turn_id": turn_res.turn_id,
+                "status": turn_res.status,
+                "draft_delivery_status": (
+                    "in_progress" if is_in_progress else "transport_uncertain"
+                ),
+            }
+        )
+        db_item.state = "needs_reconciliation"
+        db_item.verification_state = "pending"
+        db_item.verification_json = to_json(post_ver)
+        db_item.error_code = (
+            "draft_turn_in_progress" if is_in_progress else "draft_send_transport_error"
+        )
+        db_item.error_message = (
+            f"Ход черновика ещё выполняется ({turn_res.status}); "
+            "сверьте состояние целевого чата после завершения."
+            if is_in_progress
+            else (
+                "Результат отправки черновика не подтверждён из-за обрыва связи; "
+                "сверьте состояние целевого чата перед повтором."
+            )
+        )
+        db_item.updated_at = done_now
+        db_item.version += 1
+
+        all_items = list(
+            session.scalars(select(TransferItem).where(TransferItem.job_id == final_job.id)).all()
+        )
+        final_job.state = compute_job_state(final_job, all_items)
+        if final_job.state in {"completed", "failed", "partial_failure", "cancelled"}:
+            final_job.finished_at = done_now
+        final_job.error_code = db_item.error_code
+        final_job.error_message = db_item.error_message
+    elif is_permission_denied:
+        post_ver.update(
+            {
+                "reconcile_phase": "draft_send",
+                "draft_send_attempt_id": draft_send_attempt_id,
+                "draft_text_sha256": draft_text_sha256,
+                "draft_sent_at": sent_at,
+                "draft_turn_id": turn_res.turn_id,
+                "turn_id": turn_res.turn_id,
+                "status": turn_res.status,
+            }
+        )
+        db_item.state = "failed"
+        db_item.verification_state = "failed"
+        db_item.verification_json = to_json(post_ver)
+        db_item.error_code = "draft_turn_permission_denied"
+        db_item.error_message = (
+            "Отправка черновика прервана: клиент отклонил запрос разрешения на инструмент."
+        )
+        db_item.updated_at = done_now
+        db_item.version += 1
+
+        all_items = list(
+            session.scalars(select(TransferItem).where(TransferItem.job_id == final_job.id)).all()
+        )
+        final_job.state = compute_job_state(final_job, all_items)
+        final_job.error_code = db_item.error_code
+        final_job.error_message = db_item.error_message
+        if final_job.state in {"completed", "failed", "partial_failure", "cancelled"}:
+            final_job.finished_at = done_now
+    else:
+        post_ver.update(
+            {
+                "reconcile_phase": "draft_send",
+                "draft_send_attempt_id": draft_send_attempt_id,
+                "draft_text_sha256": draft_text_sha256,
+                "draft_sent_at": sent_at,
+                "draft_turn_id": turn_res.turn_id,
+                "turn_id": turn_res.turn_id,
+                "status": turn_res.status,
+            }
+        )
+        db_item.state = "failed"
+        db_item.verification_state = "failed"
+        db_item.verification_json = to_json(post_ver)
+        db_item.error_code = "draft_turn_failed"
+        db_item.error_message = (
+            f"Отправка черновика завершилась ошибкой (статус: {turn_res.status})."
+        )
+        db_item.updated_at = done_now
+        db_item.version += 1
+
+        all_items = list(
+            session.scalars(select(TransferItem).where(TransferItem.job_id == final_job.id)).all()
+        )
+        final_job.state = compute_job_state(final_job, all_items)
+        final_job.error_code = "draft_turn_failed"
+        final_job.error_message = db_item.error_message
+        if final_job.state in {"completed", "failed", "partial_failure", "cancelled"}:
+            final_job.finished_at = done_now
+
+    final_job.state_version += 1
+    final_job.updated_at = done_now
+
+
+def _drive_transfer_draft_turn_in_background(
+    *,
+    job_id: str,
+    target_item_id: str,
+    target_adapter: _BackgroundTurnAdapter,
+    factory: sessionmaker[Session],
+    target_kind: SourceKind,
+    target_store_id: str,
+    target_session_id: str,
+    target_cwd: str | None,
+    target_title: str,
+    source_kind: str,
+    source_store_id: str,
+    source_session_id: str,
+    source_fingerprint: str,
+    snapshot_id: str | None,
+    turn_id: str,
+    baseline_ids: set[str],
+    baseline_idle: Any,
+    draft_send_attempt_id: str,
+    draft_text_sha256: str,
+    text_sha: str,
+    text_len: int,
+    sent_at: float,
+    stop_event: threading.Event,
+    lease_owner: str,
+) -> None:
+    """Keep a background-turn target adapter alive until draft completion or explicit cancel."""
+    heartbeat_stop = threading.Event()
+    lease_cleared = False
+
+    def _renew_draft_lease_loop() -> None:
+        interval = max(0.05, _DRAFT_LEASE_HEARTBEAT_SECONDS)
+        while not heartbeat_stop.wait(timeout=interval):
+            try:
+                renew_now = utc_now()
+                with factory() as hb_db:
+                    begin_write(hb_db, cancel=heartbeat_stop)
+                    hb_job = hb_db.get(TransferJob, job_id)
+                    if (
+                        hb_job is None
+                        or hb_job.state != "running"
+                        or hb_job.lease_owner != lease_owner
+                    ):
+                        hb_db.rollback()
+                        return
+                    hb_job.lease_expires_at = max(
+                        hb_job.lease_expires_at or 0.0, renew_now + _DRAFT_LEASE_SECONDS
+                    )
+                    hb_db.commit()
+            except BaseException:
+                if heartbeat_stop.is_set():
+                    return
+
+    heartbeat_thread = threading.Thread(
+        target=_renew_draft_lease_loop,
+        name=f"transfer-draft-hb-{turn_id[:12]}",
+        daemon=True,
+    )
+    heartbeat_thread.start()
+
+    try:
+        if isinstance(target_adapter, AntigravityCliCatalogAdapter):
+            final_turn = target_adapter.wait_for_turn_completion(
+                session_id=target_session_id,
+                turn_id=turn_id,
+                baseline_ids=baseline_ids,
+                baseline_idle=baseline_idle,
+                timeout=_DRAFT_BACKGROUND_MAX_WAIT_SECONDS,
+                stop_event=stop_event,
+                fail_on_timeout=_DRAFT_BACKGROUND_MAX_WAIT_SECONDS is not None,
+            )
+        elif isinstance(target_adapter, OpenCodeCatalogAdapter):
+            final_turn = target_adapter.wait_for_turn_completion(
+                session_id=target_session_id,
+                turn_id=turn_id,
+                baseline_ids=baseline_ids,
+                baseline_idle=baseline_idle,
+                timeout=(
+                    _DRAFT_BACKGROUND_MAX_WAIT_SECONDS
+                    if _DRAFT_BACKGROUND_MAX_WAIT_SECONDS is not None
+                    else 3600.0
+                ),
+                stop_event=stop_event,
+                fail_on_timeout=False,
+            )
+        else:
+            final_turn = target_adapter.wait_for_turn_completion(
+                session_id=target_session_id,
+                turn_id=turn_id,
+                baseline_ids=baseline_ids,
+                baseline_idle=baseline_idle,
+                timeout=(
+                    _DRAFT_BACKGROUND_MAX_WAIT_SECONDS
+                    if _DRAFT_BACKGROUND_MAX_WAIT_SECONDS is not None
+                    else 3600.0
+                ),
+                stop_event=stop_event,
+            )
+
+        heartbeat_stop.set()
+        done_now = utc_now()
+        with factory() as bg_db:
+            begin_write(bg_db)
+            db_job = bg_db.get(TransferJob, job_id)
+            db_item = bg_db.get(TransferItem, target_item_id)
+            if db_job is not None and db_item is not None and db_item.state == "sending_draft":
+                _apply_draft_turn_outcome(
+                    bg_db,
+                    final_job=db_job,
+                    db_item=db_item,
+                    turn_res=final_turn,
+                    target_kind=target_kind,
+                    target_store_id=target_store_id,
+                    target_session_id=target_session_id,
+                    target_cwd=target_cwd,
+                    target_title=target_title,
+                    source_kind=source_kind,
+                    source_store_id=source_store_id,
+                    source_session_id=source_session_id,
+                    source_fingerprint=source_fingerprint,
+                    snapshot_id=snapshot_id,
+                    draft_send_attempt_id=draft_send_attempt_id,
+                    draft_text_sha256=draft_text_sha256,
+                    text_sha=text_sha,
+                    text_len=text_len,
+                    sent_at=sent_at,
+                    done_now=done_now,
+                )
+                _release_draft_lease_if_idle(
+                    bg_db, db_job, expected_owner=lease_owner, now=done_now
+                )
+                bg_db.commit()
+                lease_cleared = True
+                logger.info(
+                    "transfer.draft_background_finished job_id=%s item_id=%s "
+                    "target_session_id=%s status=%s state=%s sha256=%s",
+                    job_id,
+                    target_item_id,
+                    target_session_id,
+                    final_turn.status,
+                    db_item.state,
+                    text_sha[:12],
+                )
+            elif db_job is not None and _release_draft_lease_if_idle(
+                bg_db, db_job, expected_owner=lease_owner, now=done_now
+            ):
+                bg_db.commit()
+                lease_cleared = True
+            else:
+                bg_db.rollback()
+                lease_cleared = True
+    except BaseException as exc:
+        heartbeat_stop.set()
+        fail_now = utc_now()
+        err_msg = (
+            f"Сбой связи при фоновой отправке черновика ({type(exc).__name__}); "
+            "сверьте состояние целевого чата перед повтором."
+        )
+        with contextlib.suppress(Exception), factory() as bg_db:
+            begin_write(bg_db)
+            db_job = bg_db.get(TransferJob, job_id)
+            db_item = bg_db.get(TransferItem, target_item_id)
+            if db_job is not None and db_item is not None and db_item.state == "sending_draft":
+                db_item.state = "needs_reconciliation"
+                db_item.verification_state = "pending"
+                db_item.error_code = (
+                    exc.code if isinstance(exc, AppError) else "draft_send_transport_error"
+                )
+                db_item.error_message = err_msg
+                db_item.updated_at = fail_now
+                db_item.version += 1
+                all_items = list(
+                    bg_db.scalars(
+                        select(TransferItem).where(TransferItem.job_id == db_job.id)
+                    ).all()
+                )
+                db_job.state = compute_job_state(db_job, all_items)
+                if db_job.state in {"completed", "failed", "partial_failure", "cancelled"}:
+                    db_job.finished_at = fail_now
+                db_job.error_code = db_item.error_code
+                db_job.error_message = err_msg
+                db_job.state_version += 1
+                db_job.updated_at = fail_now
+                _release_draft_lease_if_idle(
+                    bg_db, db_job, expected_owner=lease_owner, now=fail_now
+                )
+                bg_db.commit()
+                lease_cleared = True
+            elif db_job is not None and _release_draft_lease_if_idle(
+                bg_db, db_job, expected_owner=lease_owner, now=fail_now
+            ):
+                bg_db.commit()
+                lease_cleared = True
+            else:
+                bg_db.rollback()
+                lease_cleared = True
+        logger.warning(
+            "transfer.draft_background_failed job_id=%s item_id=%s error_type=%s",
+            job_id,
+            target_item_id,
+            type(exc).__name__,
+        )
+    finally:
+        heartbeat_stop.set()
+        heartbeat_thread.join(timeout=2.0)
+        if not lease_cleared:
+            with contextlib.suppress(Exception), factory() as cleanup_db:
+                begin_write(cleanup_db)
+                cleanup_job = cleanup_db.get(TransferJob, job_id)
+                if cleanup_job is not None and _release_draft_lease_if_idle(
+                    cleanup_db, cleanup_job, expected_owner=lease_owner
+                ):
+                    cleanup_db.commit()
+                else:
+                    cleanup_db.rollback()
+        with contextlib.suppress(Exception):
+            target_adapter.close()
+        current = threading.current_thread()
+        with _background_draft_lock:
+            entry = _background_draft_turns.get(target_item_id)
+            if entry is not None and entry[0] is current:
+                _background_draft_turns.pop(target_item_id, None)
+
+
 def _action_send_draft(
     session: Session,
     job_id: str,
@@ -3169,9 +3898,15 @@ def _action_send_draft(
     source_fingerprint = target_item.source_fingerprint
     snapshot_id = target_item.snapshot_id
     target_workspace_path = job.target_workspace_path
+    effective_target_workspace = (
+        target_cwd
+        or target_workspace_path
+        or _indexed_session_cwd_for_transfer(session, target_store_id, target_session_id)
+    )
 
     draft_send_attempt_id = new_id()
     draft_text_sha256 = hashlib.sha256(normalize_text(text_to_send).encode("utf-8")).hexdigest()
+    text_sha = hashlib.sha256(text_to_send.encode("utf-8")).hexdigest()
     pre_ver: dict[str, Any] = {}
     with contextlib.suppress(ValueError, TypeError):
         parsed_pre = json.loads(target_item.verification_json or "{}")
@@ -3186,7 +3921,42 @@ def _action_send_draft(
         }
     )
 
-    # Transition atomically to sending_draft & bump version so concurrent requests cannot race!
+    # Transition atomically to sending_draft & persist worker-compatible lease ownership so
+    # concurrent requests or transfer workers cannot race or reclaim the live draft send!
+    lease_owner = _api_draft_lease_owner()
+    if _is_other_active_lease(job, lease_owner, now):
+        session.rollback()
+        raise AppError(
+            "transfer_lease_busy",
+            "Задание переноса сейчас выполняется другим процессом; "
+            "дождитесь завершения текущего хода.",
+            409,
+        )
+    if job.lease_owner != lease_owner:
+        # Previous owner is gone (dead/expired or absent): never adopt orphaned in-flight
+        # items under the new process lease — mark them for reconciliation atomically!
+        for stale_item in items:
+            if stale_item.id == target_item.id:
+                continue
+            if stale_item.state == "sending_draft":
+                stale_item.state = "needs_reconciliation"
+                stale_item.verification_state = "pending"
+                stale_item.error_code = "owner_lost_during_draft_send"
+                stale_item.error_message = (
+                    "Процесс отправки черновика прервался до подтверждения результата; "
+                    "сверьте состояние целевого чата перед повтором."
+                )
+                stale_item.updated_at = now
+                stale_item.version += 1
+            elif stale_item.state == "writing":
+                stale_item.state = "needs_reconciliation"
+                stale_item.verification_state = "pending"
+                stale_item.error_code = "worker_lost_during_write"
+                stale_item.error_message = (
+                    "Исполнитель прервался во время внешней записи; требуется сверка с получателем."
+                )
+                stale_item.updated_at = now
+                stale_item.version += 1
     target_item.state = "sending_draft"
     target_item.intent_recorded_at = now
     target_item.attempt_count += 1
@@ -3195,6 +3965,8 @@ def _action_send_draft(
     target_item.error_message = None
     target_item.updated_at = now
     target_item.version += 1
+    job.state = "running"
+    _set_draft_lease(job, lease_owner, now)
     job.state_version += 1
     job.updated_at = now
 
@@ -3202,8 +3974,10 @@ def _action_send_draft(
         session.expunge(target_profile)
     session.commit()
 
-    # Phase 2: Execute external harness send_turn strictly OUTSIDE SQLite write transaction!
+    # Phase 2: Execute external harness turn strictly OUTSIDE SQLite write transaction!
     target_adapter: HarnessCatalogAdapter | None = None
+    handed_off_to_background = False
+    active_lease_owner: str | None = lease_owner
     try:
         target_adapter = open_catalog_adapter(
             registry,
@@ -3211,9 +3985,147 @@ def _action_send_draft(
             profile=target_profile,
             session_factory=factory,
             data_dir=data_dir,
-            workspace_path=target_cwd or target_workspace_path,
+            workspace_path=effective_target_workspace,
         )
-        turn_res = target_adapter.send_turn(target_session_id, text_to_send)
+        if isinstance(target_adapter, _BackgroundTurnAdapter):
+            turn_id, baseline_ids, baseline_idle, immediate = target_adapter.start_turn(
+                target_session_id, text_to_send
+            )
+            if immediate is not None:
+                turn_res = immediate
+            else:
+                initial_wait = max(0.0, _DRAFT_INITIAL_WAIT_SECONDS)
+                if initial_wait > 0.0:
+                    if isinstance(
+                        target_adapter, (AntigravityCliCatalogAdapter, OpenCodeCatalogAdapter)
+                    ):
+                        turn_res = target_adapter.wait_for_turn_completion(
+                            session_id=target_session_id,
+                            turn_id=turn_id,
+                            baseline_ids=baseline_ids,
+                            baseline_idle=baseline_idle,
+                            timeout=initial_wait,
+                            fail_on_timeout=False,
+                        )
+                    else:
+                        turn_res = target_adapter.wait_for_turn_completion(
+                            session_id=target_session_id,
+                            turn_id=turn_id,
+                            baseline_ids=baseline_ids,
+                            baseline_idle=baseline_idle,
+                            timeout=initial_wait,
+                        )
+                else:
+                    turn_res = CatalogTurnResult(
+                        turn_id=turn_id,
+                        session_id=target_session_id,
+                        status="running",
+                        assistant_text=None,
+                        events=[{"type": "turn.started", "turn_id": turn_id}],
+                    )
+
+                if (turn_res.status or "").strip().lower() in {
+                    "running",
+                    "waiting_permission",
+                    "accepted",
+                    "queued",
+                    "in_progress",
+                }:
+                    handoff_now = utc_now()
+                    handoff_lease_owner = lease_owner
+                    begin_write(session)
+                    session.expire_all()
+                    bg_job = session.get(TransferJob, job_id)
+                    bg_item = session.get(TransferItem, target_item_id)
+                    if bg_job is None:
+                        raise AppError("transfer_not_found", "Задание переноса не найдено.", 404)
+                    if bg_item is None:
+                        raise AppError("draft_item_not_found", "Строка черновика не найдена.", 404)
+                    handoff_ver: dict[str, Any] = {}
+                    with contextlib.suppress(ValueError, TypeError):
+                        parsed_ho = json.loads(bg_item.verification_json or "{}")
+                        if isinstance(parsed_ho, dict):
+                            handoff_ver = parsed_ho
+                    handoff_ver.update(
+                        {
+                            "reconcile_phase": "draft_send",
+                            "draft_send_attempt_id": draft_send_attempt_id,
+                            "draft_text_sha256": draft_text_sha256,
+                            "draft_sent_at": now,
+                            "turn_id": turn_id,
+                            "draft_turn_id": turn_id,
+                            "status": turn_res.status,
+                            "draft_delivery_status": "in_progress",
+                            "draft_background_handoff": True,
+                        }
+                    )
+                    bg_item.state = "sending_draft"
+                    bg_item.verification_json = to_json(handoff_ver)
+                    bg_item.updated_at = handoff_now
+                    bg_item.version += 1
+                    bg_job.state = "running"
+                    _set_draft_lease(bg_job, handoff_lease_owner, handoff_now)
+                    bg_job.state_version += 1
+                    bg_job.updated_at = handoff_now
+                    session.commit()
+                    active_lease_owner = handoff_lease_owner
+
+                    stop_ev = threading.Event()
+                    bg_thread = threading.Thread(
+                        target=_drive_transfer_draft_turn_in_background,
+                        kwargs={
+                            "job_id": job_id,
+                            "target_item_id": target_item_id,
+                            "target_adapter": target_adapter,
+                            "factory": factory,
+                            "target_kind": target_kind,
+                            "target_store_id": target_store_id,
+                            "target_session_id": target_session_id,
+                            "target_cwd": target_cwd,
+                            "target_title": target_title,
+                            "source_kind": source_kind,
+                            "source_store_id": source_store_id,
+                            "source_session_id": source_session_id,
+                            "source_fingerprint": source_fingerprint,
+                            "snapshot_id": snapshot_id,
+                            "turn_id": turn_id,
+                            "baseline_ids": baseline_ids,
+                            "baseline_idle": baseline_idle,
+                            "draft_send_attempt_id": draft_send_attempt_id,
+                            "draft_text_sha256": draft_text_sha256,
+                            "text_sha": text_sha,
+                            "text_len": len(text_to_send),
+                            "sent_at": now,
+                            "stop_event": stop_ev,
+                            "lease_owner": handoff_lease_owner,
+                        },
+                        name=f"transfer-draft-{turn_id[:12]}",
+                        daemon=True,
+                    )
+                    with _background_draft_lock:
+                        _background_draft_turns[target_item_id] = (bg_thread, stop_ev)
+                    try:
+                        bg_thread.start()
+                    except BaseException:
+                        with _background_draft_lock:
+                            entry = _background_draft_turns.get(target_item_id)
+                            if entry is not None and entry[0] is bg_thread:
+                                _background_draft_turns.pop(target_item_id, None)
+                        raise
+                    handed_off_to_background = True
+                    logger.info(
+                        "transfer.draft_background_handoff job_id=%s item_id=%s "
+                        "target_session_id=%s turn_id=%s status=%s sha256=%s",
+                        bg_job.id,
+                        target_item_id,
+                        target_session_id,
+                        turn_id,
+                        turn_res.status,
+                        text_sha[:12],
+                    )
+                    return _job_to_detail(session, bg_job, data_dir=data_dir)
+        else:
+            turn_res = target_adapter.send_turn(target_session_id, text_to_send)
     except AppError as exc:
         is_ambiguous = isinstance(exc, CatalogTransportError) or (
             isinstance(exc, CatalogError) and exc.status >= 500
@@ -3243,14 +4155,18 @@ def _action_send_draft(
             all_items = list(
                 session.scalars(select(TransferItem).where(TransferItem.job_id == db_job.id)).all()
             )
-            db_job.state = (
-                "needs_reconciliation" if is_ambiguous else compute_job_state(db_job, all_items)
-            )
+            db_job.state = compute_job_state(db_job, all_items)
+            if db_job.state in {"completed", "failed", "partial_failure", "cancelled"}:
+                db_job.finished_at = fail_now
             db_job.error_code = exc.code
             db_job.error_message = db_item.error_message if db_item is not None else exc.message
             db_job.state_version += 1
             db_job.updated_at = fail_now
+            _release_draft_lease_if_idle(
+                session, db_job, expected_owner=active_lease_owner, now=fail_now
+            )
         session.commit()
+        active_lease_owner = None
         raise
     except (
         TimeoutError,
@@ -3276,24 +4192,84 @@ def _action_send_draft(
             db_item.updated_at = fail_now
             db_item.version += 1
         if db_job is not None:
-            db_job.state = "needs_reconciliation"
+            all_items = list(
+                session.scalars(select(TransferItem).where(TransferItem.job_id == db_job.id)).all()
+            )
+            db_job.state = compute_job_state(db_job, all_items)
+            if db_job.state in {"completed", "failed", "partial_failure", "cancelled"}:
+                db_job.finished_at = fail_now
             db_job.error_code = "draft_send_transport_error"
             db_job.error_message = err_msg
             db_job.state_version += 1
             db_job.updated_at = fail_now
+            _release_draft_lease_if_idle(
+                session, db_job, expected_owner=active_lease_owner, now=fail_now
+            )
         session.commit()
+        active_lease_owner = None
         raise CatalogTransportError("draft_send_transport_error", err_msg) from exc
+    except BaseException as exc:
+        if not handed_off_to_background and active_lease_owner is not None:
+            fail_now = utc_now()
+            err_msg = (
+                f"Неожиданный сбой при отправке черновика ({type(exc).__name__}); "
+                "сверьте состояние целевого чата перед повтором."
+            )
+            with contextlib.suppress(Exception), factory() as cleanup_db:
+                begin_write(cleanup_db)
+                cleanup_job = cleanup_db.get(TransferJob, job_id)
+                cleanup_item = cleanup_db.get(TransferItem, target_item_id)
+                if (
+                    cleanup_job is not None
+                    and cleanup_item is not None
+                    and cleanup_item.state == "sending_draft"
+                ):
+                    cleanup_item.state = "needs_reconciliation"
+                    cleanup_item.verification_state = "pending"
+                    cleanup_item.error_code = "draft_send_transport_error"
+                    cleanup_item.error_message = err_msg
+                    cleanup_item.updated_at = fail_now
+                    cleanup_item.version += 1
+                    all_items = list(
+                        cleanup_db.scalars(
+                            select(TransferItem).where(TransferItem.job_id == cleanup_job.id)
+                        ).all()
+                    )
+                    cleanup_job.state = compute_job_state(cleanup_job, all_items)
+                    if cleanup_job.state in {
+                        "completed",
+                        "failed",
+                        "partial_failure",
+                        "cancelled",
+                    }:
+                        cleanup_job.finished_at = fail_now
+                    cleanup_job.error_code = "draft_send_transport_error"
+                    cleanup_job.error_message = err_msg
+                    cleanup_job.state_version += 1
+                    cleanup_job.updated_at = fail_now
+                    _release_draft_lease_if_idle(
+                        cleanup_db,
+                        cleanup_job,
+                        expected_owner=active_lease_owner,
+                        now=fail_now,
+                    )
+                    cleanup_db.commit()
+                elif cleanup_job is not None and _release_draft_lease_if_idle(
+                    cleanup_db,
+                    cleanup_job,
+                    expected_owner=active_lease_owner,
+                    now=fail_now,
+                ):
+                    cleanup_db.commit()
+                else:
+                    cleanup_db.rollback()
+            active_lease_owner = None
+        raise
     finally:
-        _close_quietly(target_adapter)
+        if not handed_off_to_background:
+            _close_quietly(target_adapter)
 
     # Phase 3: Strictly evaluate turn_res.status and commit in a short write transaction
-    text_sha = hashlib.sha256(text_to_send.encode("utf-8")).hexdigest()
-    normalized_status = (turn_res.status or "").strip().lower()
-    is_completed = normalized_status == "completed" or (
-        target_kind == "ide" and normalized_status == "recorded"
-    )
-    is_in_progress = normalized_status in {"running", "accepted", "queued", "in_progress"}
-
     done_now = utc_now()
     begin_write(session)
     session.expire_all()
@@ -3304,126 +4280,31 @@ def _action_send_draft(
     if db_item is None:
         raise AppError("draft_item_not_found", "Строка черновика не найдена.", 404)
 
-    post_ver: dict[str, Any] = {}
-    with contextlib.suppress(ValueError, TypeError):
-        parsed_post = json.loads(db_item.verification_json or "{}")
-        if isinstance(parsed_post, dict):
-            post_ver = parsed_post
-
-    if is_completed:
-        post_ver.update(
-            {
-                "reconcile_phase": "draft_send",
-                "draft_send_attempt_id": draft_send_attempt_id,
-                "draft_text_sha256": draft_text_sha256,
-                "draft_sent_at": now,
-                "draft_sent": True,
-                "turn_id": turn_res.turn_id,
-                "draft_turn_id": turn_res.turn_id,
-                "status": turn_res.status,
-                "sent_at": done_now,
-                "draft_sha256": text_sha,
-                "draft_chars": len(text_to_send),
-            }
-        )
-        db_item.state = "verified"
-        db_item.verification_state = "passed"
-        db_item.verification_json = to_json(post_ver)
-        db_item.error_code = None
-        db_item.error_message = None
-        db_item.updated_at = done_now
-        db_item.version += 1
-
-        upsert_session_index_provenance(
-            session,
-            store_id=target_store_id,
-            harness_kind=target_kind,
-            external_session_id=target_session_id,
-            external_project_id=final_job.target_project_id,
-            cwd=target_cwd,
-            title=target_title,
-            message_count=1,
-            provenance={
-                "transfer_job_id": final_job.id,
-                "source_kind": source_kind,
-                "source_store_id": source_store_id,
-                "source_session_id": source_session_id,
-                "source_fingerprint": source_fingerprint,
-                "saved_snapshot_id": snapshot_id,
-                "mode": "first_message_draft",
-                "hidden_until_first_turn": False,
-                "draft_sent_turn_id": turn_res.turn_id,
-            },
-            now=done_now,
-        )
-
-        all_items = list(
-            session.scalars(select(TransferItem).where(TransferItem.job_id == final_job.id)).all()
-        )
-        final_job.state = compute_job_state(final_job, all_items)
-        if final_job.state == "completed":
-            final_job.finished_at = done_now
-        final_job.error_code = None
-        final_job.error_message = None
-    elif is_in_progress:
-        post_ver.update(
-            {
-                "reconcile_phase": "draft_send",
-                "draft_send_attempt_id": draft_send_attempt_id,
-                "draft_text_sha256": draft_text_sha256,
-                "draft_sent_at": now,
-                "draft_turn_id": turn_res.turn_id,
-                "turn_id": turn_res.turn_id,
-                "status": turn_res.status,
-                "draft_delivery_status": "in_progress",
-            }
-        )
-        db_item.state = "needs_reconciliation"
-        db_item.verification_state = "pending"
-        db_item.verification_json = to_json(post_ver)
-        db_item.error_code = "draft_turn_in_progress"
-        db_item.error_message = (
-            f"Ход черновика ещё выполняется ({turn_res.status}); "
-            "сверьте состояние целевого чата после завершения."
-        )
-        db_item.updated_at = done_now
-        db_item.version += 1
-        final_job.state = "needs_reconciliation"
-        final_job.error_code = "draft_turn_in_progress"
-        final_job.error_message = db_item.error_message
-    else:
-        post_ver.update(
-            {
-                "reconcile_phase": "draft_send",
-                "draft_send_attempt_id": draft_send_attempt_id,
-                "draft_text_sha256": draft_text_sha256,
-                "draft_sent_at": now,
-                "draft_turn_id": turn_res.turn_id,
-                "turn_id": turn_res.turn_id,
-                "status": turn_res.status,
-            }
-        )
-        db_item.state = "failed"
-        db_item.verification_state = "failed"
-        db_item.verification_json = to_json(post_ver)
-        db_item.error_code = "draft_turn_failed"
-        db_item.error_message = (
-            f"Отправка черновика завершилась ошибкой (статус: {turn_res.status})."
-        )
-        db_item.updated_at = done_now
-        db_item.version += 1
-
-        all_items = list(
-            session.scalars(select(TransferItem).where(TransferItem.job_id == final_job.id)).all()
-        )
-        final_job.state = compute_job_state(final_job, all_items)
-        final_job.error_code = "draft_turn_failed"
-        final_job.error_message = db_item.error_message
-        if final_job.state in {"failed", "partial_failure"}:
-            final_job.finished_at = done_now
-
-    final_job.state_version += 1
-    final_job.updated_at = done_now
+    _apply_draft_turn_outcome(
+        session,
+        final_job=final_job,
+        db_item=db_item,
+        turn_res=turn_res,
+        target_kind=target_kind,
+        target_store_id=target_store_id,
+        target_session_id=target_session_id,
+        target_cwd=target_cwd,
+        target_title=target_title,
+        source_kind=source_kind,
+        source_store_id=source_store_id,
+        source_session_id=source_session_id,
+        source_fingerprint=source_fingerprint,
+        snapshot_id=snapshot_id,
+        draft_send_attempt_id=draft_send_attempt_id,
+        draft_text_sha256=draft_text_sha256,
+        text_sha=text_sha,
+        text_len=len(text_to_send),
+        sent_at=now,
+        done_now=done_now,
+    )
+    _release_draft_lease_if_idle(
+        session, final_job, expected_owner=active_lease_owner, now=done_now
+    )
     session.commit()
 
     logger.info(
@@ -4509,4 +5390,6 @@ __all__ = [
     "list_transfers",
     "perform_transfer_action",
     "preview_transfer",
+    "stop_background_draft_turns",
+    "wait_for_background_draft_turns",
 ]

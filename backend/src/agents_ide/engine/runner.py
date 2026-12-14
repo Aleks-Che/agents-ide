@@ -146,6 +146,7 @@ class Runner:
         self._current_evidence: dict[str, Any] = {}
         self._opencode_live: dict[str, Any] = {}
         self._codex_live: dict[str, Any] = {}
+        self._antigravity_live: dict[str, Any] = {}
         from agents_ide.operations.storage import settings_for
 
         with session_factory() as session:
@@ -1075,6 +1076,8 @@ class Runner:
             return self._opencode_adapter(profile_id, profile, request)
         if harness_kind == "codex":
             return self._codex_adapter(profile_id, profile, request)
+        if harness_kind == "antigravity":
+            return self._antigravity_adapter(profile_id, profile, request)
         raise AppError("configuration_invalid", "harness_adapter_unimplemented", 409)
 
     def _ensure_supervisor(self) -> Any:
@@ -1172,6 +1175,63 @@ class Runner:
             ),
         )
 
+    @staticmethod
+    def _antigravity_launch_key(settings: dict[str, Any]) -> tuple[Any, ...]:
+        return (
+            settings.get("client_variant", "cli"),
+            settings.get("gemini_dir"),
+            settings.get("app_data_dir"),
+            bool(settings.get("sandbox")),
+            settings.get("permission_mode") == "bypass",
+            settings.get("cloud_code_endpoint"),
+            tuple(settings.get("extra_args") or ()),
+        )
+
+    def _antigravity_adapter(
+        self,
+        profile_id: str,
+        profile: dict[str, Any],
+        request: AgentAdapterRequest,
+    ) -> AgentAdapter:
+        from agents_ide.adapters.antigravity import AntigravityAdapter
+        from agents_ide.engine.antigravity_runtime import AntigravityRuntime, validate_settings
+
+        settings = dict(profile.get("settings", {}))
+        validate_settings(settings, execution=True)
+        runtime = self._antigravity_live.get(profile_id)
+        if runtime is not None and (
+            not runtime.is_alive()
+            or self._antigravity_launch_key(runtime.settings)
+            != self._antigravity_launch_key(settings)
+        ):
+            self._close_harness_live()
+            runtime = None
+        if runtime is None:
+            self._close_harness_live()
+            runtime = AntigravityRuntime.start(
+                supervisor=self._ensure_supervisor(),
+                executable=str(profile.get("executable_path") or ""),
+                workspace_path=Path(request.workspace_path),
+                settings=settings,
+                attempt_id=self._attempt_id,
+                check_owned=self._check_owned,
+                stop_event=request.stop_event,
+            )
+            self._antigravity_live[profile_id] = runtime
+            with self._write() as (session, run):
+                self.runtime.setdefault("antigravity_runtimes", {})[profile_id] = runtime.to_dict()
+                self._event(
+                    session,
+                    "agent.server_started",
+                    runtime.to_dict(),
+                    attempt_id=self._attempt_id,
+                )
+                self._persist(run)
+        return AntigravityAdapter(
+            runtime=runtime,
+            settings=settings,
+        )
+
     def _agent_session_key(self, candidate: dict[str, Any], role: str) -> str:
         from hashlib import sha256
 
@@ -1201,9 +1261,15 @@ class Runner:
             runtime.close()
         self._codex_live.clear()
 
+    def _close_antigravity(self) -> None:
+        for runtime in self._antigravity_live.values():
+            runtime.close()
+        self._antigravity_live.clear()
+
     def _close_harness_live(self) -> None:
         self._close_opencode()
         self._close_codex()
+        self._close_antigravity()
 
     def _context(self, session: Session) -> EvaluationContext:
         work = {key: Value.of(value) for key, value in self.runtime["work"].items()}
@@ -2776,9 +2842,16 @@ class Runner:
                             .get("harness_profiles", {})
                             .get(candidate.get("harness_profile_id") or "", {})
                         )
-                        harness_kind = (
+                        raw_kind = (
                             profile.get("harness_kind") if isinstance(profile, dict) else None
-                        ) or ("fake" if self.simulated else "opencode")
+                        ) or (
+                            candidate.get("harness_kind") if isinstance(candidate, dict) else None
+                        )
+                        harness_kind = (
+                            raw_kind
+                            if isinstance(raw_kind, str) and raw_kind
+                            else ("fake" if self.simulated else "unknown")
+                        )
                         capabilities = {
                             "simulated": self.simulated,
                             "network": not self.simulated,
@@ -3040,7 +3113,11 @@ class Runner:
                                 if _transferred
                                 else native.get("server_version")
                             )
-                            if expected_version != getattr(_adapter, "server_version", None):
+                            adapter_version = getattr(_adapter, "server_version", None)
+                            if adapter_version is None:
+                                adapter_runtime = getattr(_adapter, "runtime", None)
+                                adapter_version = getattr(adapter_runtime, "server_version", None)
+                            if expected_version != adapter_version:
                                 if _request.resume_required:
                                     return AgentResult(
                                         ExternalOutcome.UNAVAILABLE,
@@ -3588,7 +3665,7 @@ class Runner:
                 )
                 if (
                     agent_session is not None
-                    and agent_session.harness_kind == "opencode"
+                    and agent_session.harness_kind in {"opencode", "antigravity"}
                     and native.get("session_id")
                     and agent_session.external_session_id == native["session_id"]
                 ):

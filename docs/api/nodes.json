@@ -474,6 +474,26 @@
                     "harness_settings": {
                       "additionalProperties": false,
                       "properties": {
+                        "antigravity": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "auto_approve": {
+                              "type": "boolean"
+                            },
+                            "permission_mode": {
+                              "enum": [
+                                "default",
+                                "accept-edits",
+                                "plan",
+                                "bypass"
+                              ]
+                            },
+                            "sandbox": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
                         "codex": {
                           "additionalProperties": false,
                           "properties": {
@@ -1503,6 +1523,26 @@
             "harness_settings": {
               "additionalProperties": false,
               "properties": {
+                "antigravity": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "auto_approve": {
+                      "type": "boolean"
+                    },
+                    "permission_mode": {
+                      "enum": [
+                        "default",
+                        "accept-edits",
+                        "plan",
+                        "bypass"
+                      ]
+                    },
+                    "sandbox": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                },
                 "codex": {
                   "additionalProperties": false,
                   "properties": {

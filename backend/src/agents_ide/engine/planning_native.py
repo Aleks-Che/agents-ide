@@ -21,16 +21,23 @@ import psutil
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from agents_ide.adapters.antigravity import AntigravityAdapter
 from agents_ide.adapters.base import AgentAdapter, AgentAdapterRequest, AgentResult
 from agents_ide.adapters.codex import CodexAdapter
 from agents_ide.adapters.opencode import OpenCodeAdapter
 from agents_ide.domain.common import to_json
+from agents_ide.engine.antigravity_runtime import (
+    AntigravityRuntime,
+)
+from agents_ide.engine.antigravity_runtime import (
+    validate_settings as validate_antigravity_settings,
+)
 from agents_ide.engine.artifacts import sanitize
 from agents_ide.engine.codex_runtime import CodexRuntime
 from agents_ide.engine.opencode_runtime import OpenCodeRuntime
 from agents_ide.engine.stream_buffer import ProgressBatch, StreamEventBuffer
 from agents_ide.errors import AppError
-from agents_ide.persistence.models import PlanningAttempt, PlanningJob
+from agents_ide.persistence.models import HarnessProfile, PlanningAttempt, PlanningJob
 from agents_ide.services.transactions import begin_write
 from agents_ide.worker.processes import (
     ProcessGroup,
@@ -208,6 +215,78 @@ class PlanningSupervisor(ProcessSupervisor):
             session.commit()
 
 
+def _require_antigravity_planning_capabilities(
+    candidate: dict[str, Any],
+    profile: dict[str, Any],
+    supervisor: PlanningSupervisor,
+) -> dict[str, Any]:
+    """Gate Antigravity native planning/Council runs on verified structured-output capabilities."""
+    settings = dict(profile.get("settings") or {})
+    variant = settings.get("client_variant") or "cli"
+    if variant == "app":
+        raise AppError(
+            "antigravity_planning_capability_unverified",
+            "Antigravity App variant is not verified for native planning/Council execution",
+            422,
+        )
+    validate_antigravity_settings(settings, execution=True)
+
+    raw_report: Any = profile.get("capability_report")
+    if raw_report is None:
+        raw_report = profile.get("capability_report_json")
+    if raw_report is None:
+        profile_id = candidate.get("harness_profile_id") or profile.get("id")
+        if isinstance(profile_id, str) and profile_id:
+            with supervisor.factory() as session:
+                row = session.get(HarnessProfile, profile_id)
+                if row is not None:
+                    raw_report = row.capability_report_json
+
+    report: dict[str, Any] | None = None
+    if isinstance(raw_report, dict):
+        report = raw_report
+    elif isinstance(raw_report, str) and raw_report.strip():
+        try:
+            parsed = json.loads(raw_report)
+            if isinstance(parsed, dict):
+                report = parsed
+        except ValueError:
+            report = None
+
+    if report is None:
+        raise AppError(
+            "antigravity_planning_capability_unverified",
+            "Antigravity planning requires verified structured_output capability",
+            422,
+        )
+    status = report.get("status")
+    if status is not None and status != "ok":
+        raise AppError(
+            "antigravity_planning_capability_unverified",
+            (
+                f"Antigravity capability report status is {status!r}; "
+                "verified structured_output required"
+            ),
+            422,
+        )
+    raw_caps = report.get("capabilities")
+    caps: dict[str, Any] = raw_caps if isinstance(raw_caps, dict) else report
+    if caps.get("structured_output") != "verified":
+        raise AppError(
+            "antigravity_planning_capability_unverified",
+            "Antigravity planning requires verified structured_output capability",
+            422,
+        )
+    for required_cap in ("prompt", "context"):
+        if required_cap in caps and caps[required_cap] != "verified":
+            raise AppError(
+                "antigravity_planning_capability_unverified",
+                f"Antigravity planning requires verified {required_cap} capability",
+                422,
+            )
+    return settings
+
+
 def run_native(
     candidate: dict[str, Any],
     request: AgentAdapterRequest,
@@ -257,7 +336,7 @@ def run_native(
             check_owned=request.check_owned,
             stop_event=request.stop_event,
         )
-        runtime: CodexRuntime | OpenCodeRuntime | None = None
+        runtime: CodexRuntime | OpenCodeRuntime | AntigravityRuntime | None = None
         adapter: AgentAdapter
         progress = StreamEventBuffer(
             lambda batch: supervisor.emit_batch(attempt_id, batch), record_tool_history=False
@@ -275,6 +354,12 @@ def run_native(
             elif kind == "opencode":
                 runtime = OpenCodeRuntime.start(**kwargs)
                 adapter = OpenCodeAdapter(session=runtime.session())
+            elif kind == "antigravity":
+                antigravity_settings = _require_antigravity_planning_capabilities(
+                    candidate, profile, supervisor
+                )
+                runtime = AntigravityRuntime.start(**kwargs, settings=antigravity_settings)
+                adapter = AntigravityAdapter(runtime=runtime, settings=antigravity_settings)
             else:
                 raise AppError("harness_unavailable", "Unknown planning harness", 422)
             check_access()

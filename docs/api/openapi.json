@@ -2822,6 +2822,7 @@
               "enum": [
                 "verified",
                 "advertised",
+                "unsupported",
                 "unverified"
               ],
               "type": "string"
@@ -2839,6 +2840,13 @@
               }
             ],
             "title": "Detail"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
           },
           "protocol_version": {
             "anyOf": [
@@ -2918,7 +2926,9 @@
           "transport": {
             "enum": [
               "acp",
-              "codex_app_server"
+              "codex_app_server",
+              "antigravity_acp",
+              "antigravity_app"
             ],
             "title": "Transport",
             "type": "string"
@@ -3159,7 +3169,8 @@
           "harness_kind": {
             "enum": [
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Harness Kind",
             "type": "string"
@@ -3307,7 +3318,8 @@
           "harness_kind": {
             "enum": [
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Harness Kind",
             "type": "string"
@@ -4426,7 +4438,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Source Kind",
             "type": "string"
@@ -4434,6 +4447,14 @@
           "store_id": {
             "title": "Store Id",
             "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Warnings",
+            "type": "array"
           }
         },
         "required": [
@@ -4665,7 +4686,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Source Kind",
             "type": "string"
@@ -4774,6 +4796,14 @@
             "title": "Events",
             "type": "array"
           },
+          "pending_permissions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Pending Permissions",
+            "type": "array"
+          },
           "profile_id": {
             "title": "Profile Id",
             "type": "string"
@@ -4786,7 +4816,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Source Kind",
             "type": "string"
@@ -7516,7 +7547,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Source Kind",
             "type": "string"
@@ -8028,6 +8060,47 @@
           "expected_state_version"
         ],
         "title": "ReservationCleanupRequest",
+        "type": "object"
+      },
+      "ResolveNativePermissionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "anyOf": [
+              {
+                "enum": [
+                  "allow",
+                  "approve",
+                  "allow_once",
+                  "allow_always",
+                  "deny",
+                  "reject",
+                  "reject_once",
+                  "reject_always",
+                  "cancel"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          },
+          "option_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Option Id"
+          }
+        },
+        "title": "ResolveNativePermissionRequest",
         "type": "object"
       },
       "ResolvedProvenanceItem": {
@@ -8964,7 +9037,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Source Kind",
             "type": "string"
@@ -9838,7 +9912,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Source Kind",
             "type": "string"
@@ -10290,7 +10365,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Target Kind",
             "type": "string"
@@ -10503,7 +10579,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Source Kind",
             "type": "string"
@@ -10562,7 +10639,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Target Kind",
             "type": "string"
@@ -10754,7 +10832,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Source Kind",
             "type": "string"
@@ -10808,7 +10887,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Target Kind",
             "type": "string"
@@ -11177,7 +11257,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Source Kind",
             "type": "string"
@@ -11208,7 +11289,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Target Kind",
             "type": "string"
@@ -11327,6 +11409,11 @@
             "title": "Items",
             "type": "array"
           },
+          "limited_export": {
+            "default": false,
+            "title": "Limited Export",
+            "type": "boolean"
+          },
           "mode_warnings": {
             "items": {
               "type": "string"
@@ -11402,7 +11489,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Source Kind",
             "type": "string"
@@ -11426,7 +11514,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Target Kind",
             "type": "string"
@@ -11452,6 +11541,13 @@
             },
             "title": "Unavailable Modes",
             "type": "object"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
           },
           "workspace_diff": {
             "$ref": "#/components/schemas/WorkspaceDiffInfo"
@@ -11702,7 +11798,8 @@
             "enum": [
               "ide",
               "codex",
-              "opencode"
+              "opencode",
+              "antigravity"
             ],
             "title": "Source Kind",
             "type": "string"
@@ -13307,7 +13404,8 @@
                 "all",
                 "ide",
                 "codex",
-                "opencode"
+                "opencode",
+                "antigravity"
               ],
               "title": "Source Filter",
               "type": "string"
@@ -13382,7 +13480,8 @@
                 "all",
                 "ide",
                 "codex",
-                "opencode"
+                "opencode",
+                "antigravity"
               ],
               "title": "Source Filter",
               "type": "string"
@@ -15082,6 +15181,59 @@
       }
     },
     "/api/harness_profiles/{profile_id}/sessions/{session_id}/turns": {
+      "get": {
+        "operationId": "list_native_turns_endpoint_api_harness_profiles__profile_id__sessions__session_id__turns_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/NativeTurnRecord"
+                  },
+                  "title": "Response List Native Turns Endpoint Api Harness Profiles  Profile Id  Sessions  Session Id  Turns Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Native Turns Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      },
       "post": {
         "operationId": "send_native_turn_endpoint_api_harness_profiles__profile_id__sessions__session_id__turns_post",
         "parameters": [
@@ -15197,6 +15349,85 @@
           }
         },
         "summary": "Get Native Turn Endpoint",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/harness_profiles/{profile_id}/sessions/{session_id}/turns/{turn_id}/permissions/{request_id}": {
+      "post": {
+        "operationId": "resolve_native_turn_permission_endpoint_api_harness_profiles__profile_id__sessions__session_id__turns__turn_id__permissions__request_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveNativePermissionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeTurnRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Native Turn Permission Endpoint",
         "tags": [
           "transfers"
         ]

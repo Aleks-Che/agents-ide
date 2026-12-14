@@ -389,7 +389,12 @@ test('harness settings distinguish declared and tested capabilities after an exp
   )
   await page.getByRole('button', { name: 'Настройки', exact: true }).click()
   await page.getByRole('button', { name: 'Агенты', exact: true }).click()
-  await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
+  const installedHarnesses = page.getByRole('list', {
+    name: 'Установленные harness',
+  })
+  await installedHarnesses
+    .getByRole('button', { name: 'OpenCode', exact: true })
+    .click()
   const capabilities = page.getByRole('region', { name: 'Возможности harness' })
   const probe = capabilities.getByRole('button', {
     name: 'Проверить возможности',
@@ -402,7 +407,9 @@ test('harness settings distinguish declared and tested capabilities after an exp
     await expect(capabilities).toContainText(status)
   }
   await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
-  await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
+  await installedHarnesses
+    .getByRole('button', { name: 'OpenCode', exact: true })
+    .click()
   await expect(capabilities).toContainText('2.5.1')
   expect(probeCalls).toBe(1)
 })

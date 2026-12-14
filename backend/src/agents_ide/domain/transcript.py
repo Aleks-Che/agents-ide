@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-SourceKind = Literal["ide", "codex", "opencode"]
+SourceKind = Literal["ide", "codex", "opencode", "antigravity"]
 SessionKind = Literal["main", "branch", "service"]
 MessageRole = Literal["user", "assistant", "system", "note"]
 PartType = Literal["text", "code", "attachment", "tool_excerpt"]

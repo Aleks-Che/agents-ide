@@ -57,6 +57,7 @@ from agents_ide.adapters.opencode import _validate_loopback_url
 from agents_ide.domain.common import new_id, utc_now
 from agents_ide.domain.schemas import ChatArchive, ChatCreate, ProjectCreate
 from agents_ide.domain.workspace import collect_workspace
+from agents_ide.engine.antigravity_runtime import antigravity_store_id
 from agents_ide.engine.codex_runtime import codex_environment
 from agents_ide.engine.opencode_runtime import free_loopback_port, server_environment
 from agents_ide.errors import AppError
@@ -75,7 +76,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SourceKind = Literal["ide", "codex", "opencode"]
+SourceKind = Literal["ide", "codex", "opencode", "antigravity"]
 SessionKind = Literal["main", "branch", "service"]
 MessageRole = Literal["user", "assistant", "system", "note"]
 PartType = Literal["text", "code", "attachment", "tool_excerpt"]
@@ -145,6 +146,19 @@ class CatalogTransportError(CatalogError):
         details: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(code, message, status=502, details=details)
+
+
+class CatalogUnavailableError(CatalogError):
+    """Raised when a harness catalog backend is unavailable or misconfigured."""
+
+    def __init__(
+        self,
+        code: str = "catalog_unavailable",
+        message: str = "Harness catalog is unavailable",
+        status: int = 422,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(code, message, status=status, details=details)
 
 
 # ----------------------------------------------------------------------------- DTOs
@@ -326,15 +340,36 @@ def compute_store_id(
     home_dir: str | None = None,
     server_url: str | None = None,
     data_dir: str | None = None,
+    gemini_dir: str | None = None,
+    app_data_dir: str | None = None,
+    client_variant: str | None = None,
+    ls_address: str | None = None,
+    settings: dict[str, Any] | None = None,
 ) -> str:
     """Produce a deterministic normalized store identifier.
 
-    Two profiles pointing to the same Codex home, OpenCode store/server, or IDE
-    data directory produce the exact same ``store_id``.
+    Two profiles pointing to the same Codex home, OpenCode store/server,
+    Antigravity store root, or IDE data directory produce the exact same
+    ``store_id``.
     """
     normalized_kind = kind.strip().lower()
-    if normalized_kind not in {"ide", "codex", "opencode"}:
+    if normalized_kind not in {"ide", "codex", "opencode", "antigravity"}:
         raise ValueError(f"Unsupported store kind: {kind}")
+
+    if normalized_kind == "antigravity":
+        cfg: dict[str, Any] = dict(settings or {})
+        effective_gemini = gemini_dir or home_dir
+        if effective_gemini is not None:
+            cfg["gemini_dir"] = effective_gemini
+        effective_app_data = app_data_dir or data_dir
+        if effective_app_data is not None:
+            cfg["app_data_dir"] = effective_app_data
+        if client_variant is not None:
+            cfg["client_variant"] = client_variant
+        effective_ls = ls_address or server_url
+        if effective_ls is not None:
+            cfg["ls_address"] = effective_ls
+        return antigravity_store_id(cfg)
 
     if normalized_kind == "codex":
         raw_home = (
@@ -3964,6 +3999,31 @@ class CatalogAdapterRegistry:
                 workspace_path=workspace_path,
                 timeout=timeout,
             )
+        if profile.harness_kind == "antigravity":
+            from agents_ide.adapters.catalog_antigravity import (
+                AntigravityAppCatalogAdapter,
+                AntigravityCliCatalogAdapter,
+            )
+
+            client_variant = str(settings.get("client_variant") or "cli").strip().lower()
+            if client_variant == "app":
+                return AntigravityAppCatalogAdapter(
+                    executable=profile.executable_path,
+                    settings=settings,
+                    timeout=timeout,
+                )
+            if not profile.executable_path:
+                raise CatalogUnavailableError(
+                    "antigravity_executable_missing",
+                    "Antigravity CLI profile has no executable_path",
+                    status=422,
+                )
+            return AntigravityCliCatalogAdapter(
+                executable=profile.executable_path,
+                settings=settings,
+                workspace_path=workspace_path,
+                timeout=timeout,
+            )
         raise CatalogUnsupportedError(
             "unsupported_harness_kind", f"Unsupported harness kind: {profile.harness_kind}"
         )
@@ -4006,6 +4066,7 @@ __all__ = [
     "CatalogSession",
     "CatalogTransportError",
     "CatalogTurnResult",
+    "CatalogUnavailableError",
     "CatalogUnsupportedError",
     "CatalogVerificationResult",
     "CodexCatalogAdapter",

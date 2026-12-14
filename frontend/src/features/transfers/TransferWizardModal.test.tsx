@@ -1650,3 +1650,349 @@ describe('TransferWizardModal and TransferJournalModal SSR rendering', () => {
     expect(html).toContain('Открыть в мастере')
   })
 })
+
+describe('Antigravity CLI and Antigravity App transfers', () => {
+  it('IDE -> Antigravity CLI uses continue_in / first_message_draft without silent downgrade or archive UI, locks 2 sequential secret redactions, and opens Antigravity target', async () => {
+    const finding1 = {
+      finding_id: 'agy-sec-1',
+      kind: 'openai_api_key',
+      masked_preview: 'sk-agy****1111',
+      message_ordinal: 0,
+      part_index: 0,
+      start: 4,
+      end: 36,
+    }
+    const finding2 = {
+      finding_id: 'agy-sec-2',
+      kind: 'github_token',
+      masked_preview: 'ghp_agy****2222',
+      message_ordinal: 1,
+      part_index: 0,
+      start: 6,
+      end: 44,
+    }
+
+    // 1. copy_chat targeting Antigravity CLI must NOT silently downgrade when full_import is unavailable
+    const copyPreview = makeBasePreview({
+      preview_id: 'prev-agy-copy-1',
+      operation: 'copy_chat',
+      source_kind: 'ide',
+      source_profile_id: null,
+      source_store_id: 'ide-local',
+      target_kind: 'antigravity',
+      target_profile_id: 'prof-agy-cli',
+      target_store_id: 'antigravity:cli-1',
+      available_modes: ['first_message_draft'],
+      unavailable_modes: {
+        full_import:
+          'Antigravity CLI не поддерживает импорт полной истории с исходными ролями.',
+        context_handoff:
+          'Antigravity CLI поддерживает только явный черновик первого сообщения.',
+      },
+      recommended_mode: 'first_message_draft',
+      selected_mode: null,
+      archive_eligible: false,
+      items: [
+        {
+          ...makeBasePreview().items![0],
+          source_session_id: 'ide-chat-1',
+          secret_findings: [finding1, finding2],
+        },
+      ],
+    })
+    const copyHtml = renderToStaticMarkup(
+      <TransferPreviewStep
+        {...makePreviewProps({
+          operation: 'copy_chat',
+          preview: copyPreview,
+          selectedMode: null,
+        })}
+      />,
+    )
+    expect(copyHtml).toContain('Agents IDE → Antigravity')
+    expect(copyHtml).toContain('Полный импорт с историей недоступен')
+    expect(copyHtml).toContain('Переключиться на «Черновик первого сообщения»')
+    expect(
+      findButton(
+        TransferPreviewStep(
+          makePreviewProps({
+            operation: 'copy_chat',
+            preview: copyPreview,
+            selectedMode: null,
+          }),
+        ),
+        'Подтвердить и запустить',
+      ).props.disabled,
+    ).toBe(true)
+
+    // 2. continue_in / first_message_draft clearly states IDE keeps full history while Antigravity gets draft
+    const continuePreview1 = makeBasePreview({
+      ...copyPreview,
+      preview_id: 'prev-agy-cont-1',
+      operation: 'continue_in',
+      selected_mode: 'first_message_draft',
+    })
+    const continueHtml = renderToStaticMarkup(
+      <TransferPreviewStep
+        {...makePreviewProps({
+          operation: 'continue_in',
+          preview: continuePreview1,
+          selectedMode: 'first_message_draft',
+        })}
+      />,
+    )
+    expect(continueHtml).toContain('Полная история остаётся в Agents IDE')
+    expect(continueHtml).toContain('в Antigravity передаётся только')
+    expect(continueHtml).toContain('черновик первого сообщения с контекстом')
+    expect(continueHtml).toContain('Обнаружены потенциальные секреты (2)')
+
+    // 3. Sequential redaction #1 locks launch until recalculated, then redaction #2 accumulates cumulatively
+    const pending1 = computePendingRedactions(
+      {},
+      {},
+      {
+        'ide-chat-1': {
+          'agy-sec-1': { enabled: true, replacementText: '[СКРЫТО]' },
+        },
+      },
+      continuePreview1,
+    )
+    expect(pending1.findingIds).toEqual({ 'ide-chat-1': ['agy-sec-1'] })
+    expect(
+      hasPendingRedactionChanges(
+        {},
+        {},
+        pending1.findingIds,
+        pending1.customRedactions,
+      ),
+    ).toBe(true)
+    expect(
+      findButton(
+        TransferPreviewStep(
+          makePreviewProps({
+            operation: 'continue_in',
+            preview: continuePreview1,
+            selectedMode: 'first_message_draft',
+            hasUnappliedRedactions: true,
+          }),
+        ),
+        'Подтвердить и запустить',
+      ).props.disabled,
+    ).toBe(true)
+
+    const continuePreview2 = makeBasePreview({
+      ...continuePreview1,
+      preview_id: 'prev-agy-cont-2',
+      items: [
+        {
+          ...continuePreview1.items![0],
+          secret_findings: [finding2],
+        },
+      ],
+    })
+    expect(
+      findUnappliedRequestedRedactions(
+        continuePreview2,
+        pending1.findingIds,
+        pending1.customRedactions,
+      ).failed,
+    ).toBe(false)
+
+    const pending2 = computeRedactAllPayload(
+      continuePreview2,
+      pending1.findingIds,
+      pending1.customRedactions,
+      pending1.findingIds,
+      pending1.customRedactions,
+    )
+    expect(pending2.findingIds).toEqual({
+      'ide-chat-1': ['agy-sec-1', 'agy-sec-2'],
+    })
+
+    const continuePreviewClean = makeBasePreview({
+      ...continuePreview1,
+      preview_id: 'prev-agy-cont-3',
+      items: [
+        {
+          ...continuePreview1.items![0],
+          secret_findings: [],
+        },
+      ],
+    })
+    expect(
+      findUnappliedRequestedRedactions(
+        continuePreviewClean,
+        pending2.findingIds,
+        pending2.customRedactions,
+      ).failed,
+    ).toBe(false)
+    expect(
+      findButton(
+        TransferPreviewStep(
+          makePreviewProps({
+            operation: 'continue_in',
+            preview: continuePreviewClean,
+            selectedMode: 'first_message_draft',
+            hasUnappliedRedactions: false,
+          }),
+        ),
+        'Подтвердить и запустить',
+      ).props.disabled,
+    ).toBe(false)
+
+    // 4. Step 3 execution: saved IDE history snapshot, NO archive UI, and Открыть в Antigravity works
+    const onOpenTarget = vi.fn()
+    const agyJob = makeBaseJob({
+      operation: 'continue_in',
+      mode: 'first_message_draft',
+      source_kind: 'ide',
+      source_profile_id: null,
+      target_kind: 'antigravity',
+      target_profile_id: 'prof-agy-cli',
+      state: 'completed',
+      total_items: 1,
+      verified_items: 1,
+      items: [
+        {
+          ...makeBaseJob().items![0],
+          id: 'item-agy-1',
+          mode: 'first_message_draft',
+          target_kind: 'antigravity',
+          target_profile_id: 'prof-agy-cli',
+          target_session_id: 'agy_sess_0001',
+          snapshot_id: 'snap-agy-ide-1',
+          state: 'verified',
+          open_target: {
+            target_kind: 'antigravity',
+            target_profile_id: 'prof-agy-cli',
+            target_session_id: 'agy_sess_0001',
+            target_cwd: 'C:/repo/app',
+          },
+        },
+      ],
+    })
+    const execHtml = renderToStaticMarkup(
+      <TransferExecutionStep
+        job={agyJob}
+        actionPending={false}
+        draftTexts={{}}
+        onChangeDraftText={vi.fn()}
+        onAction={vi.fn()}
+        onOpenTarget={onOpenTarget}
+        onClose={vi.fn()}
+      />,
+    )
+    expect(execHtml).toContain('Сохранено в Agents IDE:')
+    expect(execHtml).toContain('snap-agy-ide-1')
+    expect(execHtml).toContain('Открыть в Antigravity')
+    expect(execHtml).not.toContain('Подтвердить архивирование оригиналов')
+    expect(execHtml).not.toContain('Все копии проверены')
+
+    const execTree = TransferExecutionStep({
+      job: agyJob,
+      actionPending: false,
+      draftTexts: {},
+      onChangeDraftText: vi.fn(),
+      onAction: vi.fn(),
+      onOpenTarget,
+      onClose: vi.fn(),
+    })
+    ;(
+      findButton(execTree, 'Открыть в Antigravity').props.onClick as () => void
+    )()
+    expect(onOpenTarget).toHaveBeenCalledWith({
+      kind: 'antigravity',
+      profileId: 'prof-agy-cli',
+      sessionId: 'agy_sess_0001',
+      cwd: 'C:/repo/app',
+    })
+  })
+
+  it('Antigravity App -> IDE displays limited_export warning and blocks move_chat', () => {
+    const appMovePreview = makeBasePreview({
+      preview_id: 'prev-agy-app-1',
+      operation: 'move_chat',
+      source_kind: 'antigravity',
+      source_profile_id: 'prof-agy-app',
+      source_store_id: 'antigravity:app-1',
+      target_kind: 'ide',
+      target_profile_id: null,
+      target_store_id: 'ide-local',
+      available_modes: ['full_import', 'context_handoff'],
+      unavailable_modes: {},
+      recommended_mode: 'full_import',
+      selected_mode: 'full_import',
+      limited_export: true,
+      warnings: [
+        'limited_export: Antigravity App stores conversation steps in binary Protobuf; full transcript export is unavailable.',
+      ],
+      blocked: false,
+      block_reasons: [],
+      archive_eligible: false,
+      archive_block_reasons: ['limited_export:app-conv-1'],
+    })
+
+    const props = makePreviewProps({
+      operation: 'move_chat',
+      preview: appMovePreview,
+      selectedMode: 'full_import',
+    })
+    const html = renderToStaticMarkup(<TransferPreviewStep {...props} />)
+    expect(html).toContain('Antigravity → Agents IDE')
+    expect(html).toContain('Ограниченный экспорт истории (limited_export)')
+    expect(html).toContain('Antigravity App stores conversation steps')
+    expect(html).toContain('Архивирование оригиналов заблокировано')
+
+    // Even if preview.blocked were false, move_chat MUST remain disabled when limited_export or archive_eligible === false
+    const tree = TransferPreviewStep(props)
+    expect(findButton(tree, 'Подтвердить и запустить').props.disabled).toBe(
+      true,
+    )
+
+    // Also verify buildUnifiedTransferRequest preserves Antigravity per-source external_project_id & binding_id in Все mode
+    const sharedDir = 'C:/repo/agy-shared'
+    const allReq = buildUnifiedTransferRequest(
+      {
+        id: 'unified-agy',
+        name: 'Agy Shared',
+        canonical_path: sharedDir,
+        local_project_id: 'ide-local-1',
+        sources: [
+          {
+            source_kind: 'ide',
+            profile_id: null,
+            profile_name: null,
+            store_id: 'ide-local',
+            binding_status: 'active',
+          },
+          {
+            source_kind: 'antigravity',
+            profile_id: 'prof-agy-cli',
+            profile_name: 'Antigravity CLI',
+            store_id: 'antigravity:cli-1',
+            external_project_id: 'agy-proj-9',
+            binding_id: 'bind-agy-9',
+            binding_status: 'ide_only_until_first_message',
+          },
+        ],
+        workspace: {
+          entered_path: sharedDir,
+          canonical_path: sharedDir,
+          exists: true,
+        },
+      },
+      'copy_project',
+      'all',
+      null,
+    )
+    expect(allReq.sourceKind).toBe('all')
+    expect(allReq.availableSources).toContainEqual({
+      sourceKind: 'antigravity',
+      profileId: 'prof-agy-cli',
+      label: 'Antigravity CLI (Antigravity)',
+      projectId: 'agy-proj-9',
+      bindingId: 'bind-agy-9',
+      cwd: sharedDir,
+    })
+  })
+})

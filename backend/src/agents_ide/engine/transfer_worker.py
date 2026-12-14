@@ -123,7 +123,7 @@ def claim_transfer_job(
                 session.scalars(
                     select(TransferItem).where(
                         TransferItem.job_id.in_(active_job_ids),
-                        TransferItem.state.in_(("pending", "writing")),
+                        TransferItem.state.in_(("pending", "writing", "sending_draft")),
                     )
                 ).all()
             )
@@ -165,6 +165,16 @@ def claim_transfer_job(
                         it.error_message = (
                             "Исполнитель прервался во время внешней записи; "
                             "требуется сверка с получателем."
+                        )
+                        it.updated_at = current_now
+                        it.version += 1
+                    elif it.state == "sending_draft":
+                        it.state = "needs_reconciliation"
+                        it.verification_state = "pending"
+                        it.error_code = "owner_lost_during_draft_send"
+                        it.error_message = (
+                            "Процесс отправки черновика прервался до подтверждения результата; "
+                            "сверьте состояние целевого чата перед повтором."
                         )
                         it.updated_at = current_now
                         it.version += 1
@@ -922,7 +932,7 @@ def dispatch_transfer_once(
                         mode="context_handoff",
                     )
                     hidden_until_first_turn = (
-                        target_kind == "codex"
+                        target_kind in {"codex", "antigravity"}
                         or bool(inj_res.get("hidden_until_first_turn"))
                         or not ver_res.visible_in_listing
                     )
@@ -1041,10 +1051,12 @@ def dispatch_transfer_once(
                         expected_messages=[],
                         mode="first_message_draft",
                     )
+                    draft_hidden_until_first_turn = target_kind in {"codex", "antigravity"}
                     ver_payload = {
                         "passed": ver_res.passed,
                         "checked_via_separate_connection": ver_res.checked_via_separate_connection,
                         "visible_in_listing": ver_res.visible_in_listing,
+                        "hidden_until_first_turn": draft_hidden_until_first_turn,
                         "awaiting_explicit_send": True,
                         "draft_sha256": draft_sha,
                         "draft_bytes": draft_size,
@@ -1107,7 +1119,7 @@ def dispatch_transfer_once(
                                     "source_fingerprint": it["source_fingerprint"],
                                     "saved_snapshot_id": saved_snap_id,
                                     "mode": "first_message_draft",
-                                    "hidden_until_first_turn": target_kind == "codex",
+                                    "hidden_until_first_turn": draft_hidden_until_first_turn,
                                     "awaiting_explicit_send": True,
                                 },
                                 now=now,

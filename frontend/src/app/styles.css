@@ -2435,8 +2435,8 @@ button.primary {
   padding: 0;
 }
 .source-switcher {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 3px;
   padding: 3px;
   margin-bottom: 10px;
@@ -2446,11 +2446,12 @@ button.primary {
   flex-shrink: 0;
 }
 .source-switcher-btn {
+  flex: 1 1 auto;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: #9faeb3;
-  padding: 6px 4px;
+  padding: 6px 6px;
   font-size: 10px;
   font-weight: 600;
   white-space: nowrap;
@@ -2608,6 +2609,11 @@ button.primary {
   color: #e6cca8;
   background: #2b2319;
 }
+.source-badge-antigravity {
+  border-color: #5d4f78;
+  color: #d3c4f0;
+  background: #221d2e;
+}
 .chat-header-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2650,4 +2656,138 @@ button.primary {
   overflow-wrap: anywhere;
   font-size: 13px;
   color: #d0e2d4;
+}
+.resume-command-banner {
+  border: 1px solid #453c59;
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: #1b1824;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.resume-command-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.resume-command-row code {
+  font-size: 12px;
+  color: #d3c4f0;
+  background: #12101a;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid #352e46;
+  overflow-wrap: anywhere;
+}
+.native-warning-banner {
+  border: 1px solid #8a6d2f;
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: #292214;
+  color: #f3d089;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.native-warning-banner strong {
+  color: #f7dea5;
+  font-size: 13px;
+}
+.native-warning-banner p {
+  margin: 0;
+}
+.native-warning-banner ul {
+  margin: 2px 0 0;
+  padding-left: 18px;
+}
+.native-permission-card {
+  border: 1px solid #8a6d2f;
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: #292214;
+  color: #f3d089;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+.native-permission-card > strong {
+  color: #f7dea5;
+  font-size: 13px;
+}
+.native-permission-item {
+  border: 1px solid #5f4c24;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #1f1a10;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.native-permission-title strong {
+  color: #f7e7c0;
+  font-size: 13px;
+}
+.native-permission-description {
+  margin: 0;
+  color: #e6d6b0;
+  overflow-wrap: anywhere;
+}
+.native-permission-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+}
+.native-permission-meta code {
+  font-size: 11px;
+  color: #f3d089;
+  background: #14110b;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid #47391c;
+}
+.native-permission-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.native-permission-actions button {
+  margin-left: 0;
+}
+.native-permission-denied-banner {
+  border: 1px solid #7d3f3f;
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: #2a1818;
+  color: #ffb6a8;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.native-permission-denied-banner strong {
+  color: #ffd0c7;
+  font-size: 13px;
+}
+.native-permission-denied-banner p {
+  margin: 0;
+}
+.native-permission-denied-banner ul {
+  margin: 2px 0 0;
+  padding-left: 18px;
+}
+.native-permission-denied-banner code {
+  font-size: 11px;
+  color: #ffd0c7;
+  background: #1d1010;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid #5c2d2d;
 }

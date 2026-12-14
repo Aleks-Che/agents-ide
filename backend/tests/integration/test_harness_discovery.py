@@ -11,6 +11,19 @@ from agents_ide.services import harness_discovery
 def installations(monkeypatch, tmp_path):
     paths = {kind: str(tmp_path / f"{kind}.exe") for kind in ("codex", "opencode")}
     monkeypatch.setattr(harness_discovery, "discover_executables", lambda: paths)
+    monkeypatch.setattr(
+        harness_discovery,
+        "discover_antigravity_variants",
+        lambda: {
+            "cli": {"executable_path": None, "version": None, "diagnostic": None},
+            "app": {
+                "executable_path": None,
+                "app_executable_path": None,
+                "version": None,
+                "diagnostic": None,
+            },
+        },
+    )
     return paths
 
 
